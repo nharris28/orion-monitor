@@ -1,0 +1,33 @@
+# Build output
+bin/
+obj/
+
+# Publish / portable build output (regenerable)
+publish_sc/
+runtime/
+runtime_portable/
+
+# Scratch & QA working folders (regenerable)
+dash/
+fd_app/
+fd_staging/
+
+# Installer build output (keep the .iss script, ignore the compiled setup exe)
+installer/
+
+# Visual Studio / IDE per-user state
+*.user
+
+# QA / diagnostic artifacts
+dump*.txt
+gh_auth.log
+gh_auth.log.err
+hwmonitor_gpu.png
+verify_gpu.png
+
+# Loose duplicate of logo.png (only logo.png is embedded)
+orion.png
+
+# OS noise
+Thumbs.db
+Desktop.ini
