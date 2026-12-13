@@ -49,6 +49,11 @@ public sealed class MainForm : Form
     private Computer? _computer;
     private volatile bool _busy;
 
+    // Render-harness only: when true the live sensor poll is disabled so a deterministic
+    // demo snapshot can be captured. Never set in the normal running app.
+    private bool _pollSuspended;
+    internal void SuspendPolling() { _pollSuspended = true; _timer.Stop(); }
+
     // Consecutive gather failures since the last success. After 3 in a row the hardware
     // handle set is reopened (driver update / undock can leave it dead) so refresh resumes
     // automatically instead of silently stopping.
@@ -142,7 +147,7 @@ public sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
-    protected override void OnShown(EventArgs e) => Task.Run(Start);
+    protected override void OnShown(EventArgs e) { if (!_pollSuspended) Task.Run(Start); }
 
     protected override void OnSizeChanged(EventArgs e)
     {
@@ -212,7 +217,7 @@ public sealed class MainForm : Form
             _driveSelector.Populate(computer.Hardware);
             _gpuSelector.Populate(computer.Hardware);
             OnTick(this, EventArgs.Empty);
-            _timer.Start();
+            if (!_pollSuspended) _timer.Start();
         });
     }
 
@@ -601,8 +606,8 @@ public sealed class MainForm : Form
         Controls.Add(_headerLine);
 
         // tabs (top-left of the header)
-        _tabMonitor = MakeTab("monitor", true, () => TabClicked(true));
-        _tabOptions = MakeTab("options", false, () => TabClicked(false));
+        _tabMonitor = MakeTab("Monitor", true, () => TabClicked(true));
+        _tabOptions = MakeTab("Options", false, () => TabClicked(false));
         Controls.Add(_tabMonitor);
         Controls.Add(_tabOptions);
         _tabIndicator = new Panel { BackColor = Hi, Height = 2 };
@@ -624,8 +629,12 @@ public sealed class MainForm : Form
         _gpuSelector.RenameRequested += () => RenameDevice(_gpuSelector.Picker, _gpuSelector.SelectedRealName, "gpu", _gpuSelector.SelectedDisplayName(), _gpuSelector.RefreshTemps);
         _driveSelector.RenameRequested += () => RenameDevice(_driveSelector.Picker, _driveSelector.SelectedRealName, "storage", _driveSelector.SelectedDisplayName(), _driveSelector.RefreshTemps);
 
-        // options panel
-        _optionsPanel = new Panel { BackColor = Bg };
+        // Options panel. AutoScroll is deliberately OFF: the content is measured and scaled to
+        // fit the panel on every resize (see UiLayout.ScaleOptions), so it never needs to scroll.
+        // Leaving AutoScroll on lets the s=1 measurement pass briefly overflow, auto-show
+        // scrollbars, and shrink the client area we fit into -- a feedback loop that pushes the
+        // content down and clips the last row (e.g. the Restore Defaults button).
+        _optionsPanel = new Panel { BackColor = Bg, AutoScroll = false };
         Controls.Add(_optionsPanel);
         BuildOptionsPanel();
 
@@ -727,44 +736,14 @@ public sealed class MainForm : Form
 
     private void LayoutOptionsPanel()
     {
-        // Clean vertical flow: temperature unit, then storage graph window, then diagnostics.
-        // Cursor-based so it fits both 150% and 100% DPI within the panel's min height.
-        int x = 28;
-        int bw = UiLayout.BtnW, bh = UiLayout.BtnH, bgap = UiLayout.BtnGap;
-        int y = 34;
-
-        _optHeading.Location = new Point(x, y);
-        y += _optHeading.PreferredHeight + 8;
-
-        _optSub.Location = new Point(x, y);            // "temperature unit"
-        y += _optSub.PreferredHeight + 8;
-        _unitC.Bounds = new Rectangle(x, y, bw, bh);
-        _unitF.Bounds = new Rectangle(x + bw + bgap, y, bw, bh);
-        _unitK.Bounds = new Rectangle(x + 2 * (bw + bgap), y, bw, bh);
-        y += bh + 28;
-
-        _winSub.Location = new Point(x, y);            // "storage graph window"
-        y += _winSub.PreferredHeight + 8;
-        _win10.Bounds = new Rectangle(x, y, bw, bh);
-        _win30.Bounds = new Rectangle(x + bw + bgap, y, bw, bh);
-        _win60.Bounds = new Rectangle(x + 2 * (bw + bgap), y, bw, bh);
-        int inW = 64;
-        _winCustomInput.Bounds = new Rectangle(x + 3 * (bw + bgap), y, inW, bh);
-        _winCustomHint.Location = new Point(x + 3 * (bw + bgap) + inW + 10, y + (bh - _winCustomHint.PreferredHeight) / 2);
-        y += bh + 28;
-
-        _logSub.Location = new Point(x, y);            // "diagnostics"
-        y += _logSub.PreferredHeight + 4;
-        _logHint.Location = new Point(x, y);
-        y += _logHint.PreferredHeight + 12;
-        _recordBtn.Bounds = new Rectangle(x, y, bw, bh);
-        y += bh + 28;
-
-        _defaultsSub.Location = new Point(x, y);       // "defaults"
-        y += _defaultsSub.PreferredHeight + 4;
-        _defaultsHint.Location = new Point(x, y);
-        y += _defaultsHint.PreferredHeight + 12;
-        _restoreBtn.Bounds = new Rectangle(x, y, bw, bh);
+        if (_optionsPanel is null) return;
+        // Everything on the Options tab scales with the panel's current size and is
+        // guaranteed to fit (no clipping) at any window size. See UiLayout.ScaleOptions.
+        UiLayout.ScaleOptions(_optionsPanel, new OptionsRefs(
+            _optHeading, _optSub, _unitC, _unitF, _unitK,
+            _winSub, _win10, _win30, _win60, _winCustomInput, _winCustomHint,
+            _logSub, _logHint, _recordBtn,
+            _defaultsSub, _defaultsHint, _restoreBtn));
     }
 
     // ---------------- monitor / options tabs ----------------
@@ -786,8 +765,8 @@ public sealed class MainForm : Form
 
     private void BuildOptionsPanel()
     {
-        _optHeading = new Label { Text = "options", AutoSize = true, Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = Hi, BackColor = Bg };
-        _optSub = new Label { Text = "temperature unit", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
+        _optHeading = new Label { Text = "Options", AutoSize = true, Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = Hi, BackColor = Bg };
+        _optSub = new Label { Text = "Temperature unit", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
         _optionsPanel.Controls.Add(_optHeading);
         _optionsPanel.Controls.Add(_optSub);
 
@@ -798,13 +777,13 @@ public sealed class MainForm : Form
         _optionsPanel.Controls.Add(_unitF);
         _optionsPanel.Controls.Add(_unitK);
 
-        _winSub = new Label { Text = "storage graph window", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
+        _winSub = new Label { Text = "Storage graph window", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
         _win10 = new SegButton("10s", () => SetIoWindow(10));
         _win30 = new SegButton("30s", () => SetIoWindow(30));
         _win60 = new SegButton("60s", () => SetIoWindow(60));
         _winCustomInput = new WindowInput { Min = 5, Max = 300 };
         _winCustomInput.Committed += v => SetIoWindow(v);
-        _winCustomHint = new Label { Text = "max 300s", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
+        _winCustomHint = new Label { Text = "Max 300s", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
         _optionsPanel.Controls.Add(_winSub);
         _optionsPanel.Controls.Add(_win10);
         _optionsPanel.Controls.Add(_win30);
@@ -812,15 +791,15 @@ public sealed class MainForm : Form
         _optionsPanel.Controls.Add(_winCustomInput);
         _optionsPanel.Controls.Add(_winCustomHint);
 
-        _logSub = new Label { Text = "diagnostics", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _logHint = new Label { Text = "off by default · a small rotating log when on", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
+        _logSub = new Label { Text = "Diagnostics", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
+        _logHint = new Label { Text = "Off by default. Writes a small rotating log when on.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
         _recordBtn = new SegButton("Record Log", ToggleRecordLog);
         _optionsPanel.Controls.Add(_logSub);
         _optionsPanel.Controls.Add(_logHint);
         _optionsPanel.Controls.Add(_recordBtn);
 
-        _defaultsSub = new Label { Text = "defaults", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _defaultsHint = new Label { Text = "reset custom names, unit & graph window", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
+        _defaultsSub = new Label { Text = "Defaults", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
+        _defaultsHint = new Label { Text = "Resets custom names, temperature unit, and graph window.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
         _restoreBtn = new SegButton("Restore Defaults", RestoreDefaults);
         _optionsPanel.Controls.Add(_defaultsSub);
         _optionsPanel.Controls.Add(_defaultsHint);
@@ -898,7 +877,7 @@ public sealed class MainForm : Form
     private void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, temperature unit, and the storage graph window back to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, temperature unit, and storage graph window to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 

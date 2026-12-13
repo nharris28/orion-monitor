@@ -15,6 +15,8 @@ internal sealed class WindowInput : Panel
     private readonly TextBox _box;
     private bool _focused;
     private int _lastValid = 30;
+    private Font? _boxFont;
+    private float _scale = 1f;
 
     public int Min { get; set; } = 5;
     public int Max { get; set; } = 300;
@@ -22,23 +24,46 @@ internal sealed class WindowInput : Panel
     /// <summary>Raised once the user commits a value (Enter or focus loss) with the clamped seconds.</summary>
     public event Action<int>? Committed;
 
+    /// <summary>
+    /// Multiplier applied to the inner box and its text so the control scales with the
+    /// options panel (set from the panel layout on every resize). The inner box is also
+    /// repositioned on <see cref="OnSizeChanged"/>, so it stays centred in the rounded
+    /// border at any size.
+    /// </summary>
+    public float TextScale
+    {
+        get => _scale;
+        set
+        {
+            float v = value > 0.2f ? value : 1f;
+            if (Math.Abs(_scale - v) < 0.0001f && _boxFont != null) return;
+            _scale = v;
+            var nf = new Font("Segoe UI", 10.5f * v);
+            if (_boxFont != null) _boxFont.Dispose();
+            _boxFont = nf;
+            _box.Font = nf;
+            PositionBox();
+            Invalidate();
+        }
+    }
+
     public WindowInput()
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
         BackColor = Theme.Bg;
         Size = new Size(64, UiLayout.BtnH);
 
+        _boxFont = new Font("Segoe UI", 10.5f);
         _box = new TextBox
         {
             BorderStyle = BorderStyle.None,
             BackColor = Theme.Bg,
             ForeColor = Theme.Hi,
-            Font = new Font("Segoe UI", 10.5f),
+            Font = _boxFont,
             TextAlign = HorizontalAlignment.Center
         };
         // Inset the borderless box a few px so the rounded border stays visible around it.
-        _box.Size = new Size(Width - 12, 24);
-        _box.Location = new Point(6, (Height - _box.Height) / 2);
+        PositionBox();
 
         _box.KeyDown += OnKeyDown;
         _box.TextChanged += (s, e) => FilterDigits();
@@ -91,6 +116,23 @@ internal sealed class WindowInput : Panel
         _box.Text = v.ToString();
         _lastValid = v;
         Committed?.Invoke(v);
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        PositionBox();
+    }
+
+    /// <summary>Repositions the inner borderless box so it stays centred in the scaled border.</summary>
+    private void PositionBox()
+    {
+        if (_box == null) return;   // OnSizeChanged can fire during construction, before _box exists
+        float v = _scale;
+        int inset = Math.Max(4, (int)Math.Round(6 * v));
+        int boxH = Math.Max(18, (int)Math.Round(24 * v));
+        _box.Size = new Size(Math.Max(20, Width - inset * 2), boxH);
+        _box.Location = new Point(inset, (Height - boxH) / 2);
     }
 
     protected override void OnPaint(PaintEventArgs e)

@@ -89,11 +89,14 @@ internal sealed class GpuSelector : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.GlyphSize, s) - CardScale.L(40, s)), CardScale.L(20, s));
+        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - CardScale.L(40, s)), CardScale.L(20, s));
 
-        int gs = CardScale.L(UiLayout.GlyphSize, s);
-        _glyph.Size = new Size(gs, gs);
-        _glyph.Location = new Point(w - gs - pad, CardScale.L(UiLayout.GlyphTop, s));
+        // The GPU icon is wide (PCB + fan), so give it the same wide box the SSD uses rather
+        // than a square — otherwise the wide art is width-clamped and its corner clips.
+        int ggw = CardScale.L(UiLayout.GpuGlyphW, s);
+        int ggh = CardScale.L(UiLayout.GlyphSize, s);
+        _glyph.Size = new Size(ggw, ggh);
+        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
 
         _bigTemp.Font = f.Big;
         _bigTemp.Location = new Point(pad, CardScale.L(UiLayout.BigTempTop, s));
@@ -103,10 +106,13 @@ internal sealed class GpuSelector : CardPanel
         _amps.Font = f.Sub;
         // Each metric is its own single-line, right-aligned label so no line can ever
         // clip behind the temperature or at the label edge: hot spot, then volts/watts,
-        // then amps — one clean line each.
-        _hot.Bounds = new Rectangle(pad, CardScale.L(UiLayout.Sub1Top, s), w - pad * 2, CardScale.L(UiLayout.SubHeight, s));
-        _metrics.Bounds = new Rectangle(pad, CardScale.L(UiLayout.Sub2Top, s), w - pad * 2, CardScale.L(UiLayout.SubHeight, s));
-        _amps.Bounds = new Rectangle(pad, CardScale.L(UiLayout.Sub3Top, s), w - pad * 2, CardScale.L(UiLayout.SubHeight, s));
+        // then amps — one clean line each. Box height and pitch are DPI-aware (derived
+        // from the font's real pixel height) so descenders never clip at any scale.
+        var (subBoxH, subPitch) = UiLayout.SubMetrics(this, f.Sub);
+        int subY = CardScale.L(UiLayout.Sub1Top, s);
+        _hot.Bounds = new Rectangle(pad, subY, w - pad * 2, subBoxH);
+        _metrics.Bounds = new Rectangle(pad, subY + subPitch, w - pad * 2, subBoxH);
+        _amps.Bounds = new Rectangle(pad, subY + 2 * subPitch, w - pad * 2, subBoxH);
 
         int bh = CardScale.L(UiLayout.BarHeight, s);
         _bar.Bounds = new Rectangle(pad + 2, h - CardScale.L(8, s) - bh, w - (pad + 2) * 2, bh);

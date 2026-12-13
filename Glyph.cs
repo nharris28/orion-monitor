@@ -18,12 +18,17 @@ internal sealed class Glyph : Control
 
     public GlyphKind Kind { get; set; }
 
-    /// <summary>Unsized (100% DPI) glyph box. The RAM DIMM is a wide, short icon, so it
-    /// uses a wider box than the square shared by the other glyphs; its drawn height is
-    /// matched to the GPU/Drive glyphs so everything sits at the same size and centre.</summary>
-    public (int w, int h) UnscaledBox => Kind == GlyphKind.Ram
-        ? (UiLayout.RamGlyphW, UiLayout.GlyphSize)
-        : (UiLayout.GlyphSize, UiLayout.GlyphSize);
+    /// <summary>Unsized (100% DPI) glyph box. The RAM DIMM, the SSD, and the GPU are wide,
+    /// short icons, so each uses a wider box than the square shared by the CPU glyph; their
+    /// drawn height is matched to the other glyphs so everything sits at the same size and
+    /// centre, with width following each icon's own (wide) aspect ratio.</summary>
+    public (int w, int h) UnscaledBox => Kind switch
+    {
+        GlyphKind.Ram   => (UiLayout.RamGlyphW, UiLayout.GlyphSize),
+        GlyphKind.Drive => (UiLayout.DriveGlyphW, UiLayout.GlyphSize),
+        GlyphKind.Gpu   => (UiLayout.GpuGlyphW, UiLayout.GlyphSize),
+        _               => (UiLayout.GlyphSize, UiLayout.GlyphSize),
+    };
 
     public Glyph()
     {
@@ -37,24 +42,31 @@ internal sealed class Glyph : Control
         g.Clear(Theme.Card);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        // The RAM DIMM is a wide, short icon drawn in a non-square (wide) box, so it is
-        // rendered in physical pixels rather than the uniform design-space scale used by
-        // the square glyphs — otherwise the shared scale would distort or clip it.
+        // The RAM DIMM, the SSD, and the GPU are all rendered from their embedded image in
+        // physical pixels (rather than the uniform design-space scale the CPU uses). This lets
+        // their heights match the other glyphs and keeps them clean at any DPI — the RAM/SSD
+        // are wide, so a shared design scale would distort or clip them.
         if (Kind == GlyphKind.Ram)
         {
             DrawRam(g, Width, Height);
+            return;
+        }
+        if (Kind == GlyphKind.Drive)
+        {
+            DrawDrive(g, Width, Height);
+            return;
+        }
+        if (Kind == GlyphKind.Gpu)
+        {
+            DrawGpu(g, Width, Height);
             return;
         }
 
         float s = Width > 0 ? Width / Design : 1f;
         g.ScaleTransform(s, s);
         using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        switch (Kind)
-        {
-            case GlyphKind.Cpu: DrawCpu(g, pen); break;
-            case GlyphKind.Gpu: DrawGpu(g, pen); break;
-            case GlyphKind.Drive: DrawDrive(g, pen); break;
-        }
+        if (Kind == GlyphKind.Cpu)
+            DrawCpu(g, pen);
     }
 
     private static void DrawCpu(Graphics g, Pen pen)
@@ -70,12 +82,49 @@ internal sealed class Glyph : Control
         }
     }
 
-    private static void DrawGpu(Graphics g, Pen pen)
+    private static Bitmap? _gpuImage;
+
+    private static void DrawGpu(Graphics g, int boxW, int boxH)
     {
-        g.DrawRectangle(pen, 1.5f, 6.5f, 20f, 13f);
-        g.DrawEllipse(pen, 4f, 9f, 7f, 7f);
-        g.DrawEllipse(pen, 13.5f, 10.5f, 5f, 5f);
-        g.DrawLine(pen, 24.5f, 9f, 24.5f, 16f);
+        if (boxW <= 0 || boxH <= 0) return;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        Bitmap img;
+        try { img = GetGpuImage(); }
+        catch
+        {
+            // Defensive fallback: a simple card + fan centred in the box, so the
+            // card never renders blank if the embedded image is ever unavailable.
+            using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            float fh = boxH * 0.5f;
+            float fw = Math.Min(boxW - Math.Max(6f, boxW * 0.16f), fh * 1.7f);
+            g.DrawRectangle(pen, (boxW - fw) / 2f, (boxH - fh) / 2f, fw, fh);
+            return;
+        }
+        float aspect = img.Width / (float)img.Height;
+        // The GPU art (PCB + fan) is a wide icon. Draw it a touch larger than the RAM
+        // glyph's length so it reads with real presence, and keep it well inside its wide
+        // box (with side clearance) so the full boundary — including the right and bottom
+        // edges — never clips at any DPI. Width follows the icon's own aspect ratio.
+        float h = boxH * 0.90f;
+        float w = h * aspect;
+        float availW = boxW - Math.Max(3f, boxW * 0.06f) * 2f;
+        if (w > availW) { w = availW; h = w / aspect; }
+        g.DrawImage(img, (boxW - w) / 2f, (boxH - h) / 2f, w, h);
+    }
+
+    private static Bitmap GetGpuImage()
+    {
+        if (_gpuImage != null) return _gpuImage;
+        var asm = System.Reflection.Assembly.GetExecutingAssembly();
+        string? name = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith("gpu_icon.png", StringComparison.OrdinalIgnoreCase));
+        if (name == null) throw new System.InvalidOperationException("gpu_icon.png not found in assembly");
+        using var stream = asm.GetManifestResourceStream(name) ?? throw new System.InvalidOperationException("gpu_icon.png stream is null");
+        using (var raw = new Bitmap(stream))
+            _gpuImage = CropToContent(raw);
+        return _gpuImage;
     }
 
     private static Bitmap? _ramImage;
@@ -159,11 +208,47 @@ internal sealed class Glyph : Control
         return src.Clone(new Rectangle(minx, miny, maxx - minx + 1, maxy - miny + 1), src.PixelFormat);
     }
 
-    private static void DrawDrive(Graphics g, Pen pen)
+    private static Bitmap? _ssdImage;
+
+    private static void DrawDrive(Graphics g, int boxW, int boxH)
     {
-        g.DrawRectangle(pen, 3f, 6.5f, 20f, 13f);
-        g.DrawRectangle(pen, 0.5f, 10.5f, 3f, 5f);
-        g.DrawLine(pen, 9f, 10.5f, 19.5f, 10.5f);
-        g.DrawLine(pen, 9f, 15f, 15f, 15f);
+        if (boxW <= 0 || boxH <= 0) return;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        Bitmap img;
+        try { img = GetSsdImage(); }
+        catch
+        {
+            // Defensive fallback: a simple wide drive bar centred in the box, so the
+            // card never renders blank if the embedded image is ever unavailable.
+            using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            float fh = boxH * 0.5f;
+            float fw = Math.Min(boxW - Math.Max(6f, boxW * 0.14f), fh * 3.0f);
+            g.DrawRectangle(pen, (boxW - fw) / 2f, (boxH - fh) / 2f, fw, fh);
+            return;
+        }
+        float aspect = img.Width / (float)img.Height;
+        // Match the height of the CPU/GPU glyphs: their body is ~50% of the shared box, so
+        // drawing the SSD at 50% of its box height keeps it the same size and vertically
+        // centred as the others, with width following the icon's own (wide) aspect ratio.
+        float h = boxH * 0.5f;
+        float w = h * aspect;
+        float availW = boxW - Math.Max(2f, boxW * 0.04f) * 2f;
+        if (w > availW) { w = availW; h = w / aspect; }
+        g.DrawImage(img, (boxW - w) / 2f, (boxH - h) / 2f, w, h);
+    }
+
+    private static Bitmap GetSsdImage()
+    {
+        if (_ssdImage != null) return _ssdImage;
+        var asm = System.Reflection.Assembly.GetExecutingAssembly();
+        string? name = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith("ssd_icon.png", StringComparison.OrdinalIgnoreCase));
+        if (name == null) throw new System.InvalidOperationException("ssd_icon.png not found in assembly");
+        using var stream = asm.GetManifestResourceStream(name) ?? throw new System.InvalidOperationException("ssd_icon.png stream is null");
+        using (var raw = new Bitmap(stream))
+            _ssdImage = CropToContent(raw);
+        return _ssdImage;
     }
 }

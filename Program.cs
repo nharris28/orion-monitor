@@ -10,12 +10,14 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         // Single pass over the arguments; each flag may carry one optional value.
-        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false;
-        string? dumpMemPath = null, renderPath = null, renderPopupPath = null, renderDialogPath = null, renderShotPath = null;
-        int renderShotW = 0, renderShotH = 0;
+        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false;
+        string? dumpMemPath = null, renderPath = null, renderPopupPath = null, renderDialogPath = null, renderShotPath = null, renderShotOptsPath = null, shotLocPath = null, shotOptsLocPath = null;
+        int renderShotW = 0, renderShotH = 0, shotLocX = 0, shotLocY = 0, shotOptsLocX = 0, shotOptsLocY = 0;
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i].Equals("--dump", StringComparison.OrdinalIgnoreCase))
+            if (args[i].Equals("--list-monitors", StringComparison.OrdinalIgnoreCase))
+                listMonitors = true;
+            else if (args[i].Equals("--dump", StringComparison.OrdinalIgnoreCase))
                 dump = true;
             else if (args[i].Equals("--dumpmem", StringComparison.OrdinalIgnoreCase))
             {
@@ -34,6 +36,34 @@ internal static class Program
                 if (i + 2 < args.Length) int.TryParse(args[i + 2], out renderShotH);
                 if (i + 3 < args.Length) renderShotPath = args[i + 3];
                 i += 3;
+            }
+            else if (args[i].Equals("--render-shot-opts", StringComparison.OrdinalIgnoreCase))
+            {
+                renderShotOpts = true;
+                if (i + 1 < args.Length) int.TryParse(args[i + 1], out renderShotW);
+                if (i + 2 < args.Length) int.TryParse(args[i + 2], out renderShotH);
+                if (i + 3 < args.Length) renderShotOptsPath = args[i + 3];
+                i += 3;
+            }
+            else if (args[i].Equals("--shot-loc", StringComparison.OrdinalIgnoreCase))
+            {
+                shotLoc = true;
+                if (i + 1 < args.Length) int.TryParse(args[i + 1], out renderShotW);
+                if (i + 2 < args.Length) int.TryParse(args[i + 2], out renderShotH);
+                if (i + 3 < args.Length) int.TryParse(args[i + 3], out shotLocX);
+                if (i + 4 < args.Length) int.TryParse(args[i + 4], out shotLocY);
+                if (i + 5 < args.Length) shotLocPath = args[i + 5];
+                i += 5;
+            }
+            else if (args[i].Equals("--shot-opts-loc", StringComparison.OrdinalIgnoreCase))
+            {
+                shotOptsLoc = true;
+                if (i + 1 < args.Length) int.TryParse(args[i + 1], out renderShotW);
+                if (i + 2 < args.Length) int.TryParse(args[i + 2], out renderShotH);
+                if (i + 3 < args.Length) int.TryParse(args[i + 3], out shotOptsLocX);
+                if (i + 4 < args.Length) int.TryParse(args[i + 4], out shotOptsLocY);
+                if (i + 5 < args.Length) shotOptsLocPath = args[i + 5];
+                i += 5;
             }
             else if (args[i].Equals("--render-popup", StringComparison.OrdinalIgnoreCase))
             {
@@ -84,7 +114,31 @@ internal static class Program
 
         if (renderShot && !string.IsNullOrEmpty(renderShotPath))
         {
-            RenderShot(renderShotW, renderShotH, renderShotPath);
+            RenderShot(renderShotW, renderShotH, renderShotPath, options: false, x: 0, y: 0);
+            return;
+        }
+
+        if (renderShotOpts && !string.IsNullOrEmpty(renderShotOptsPath))
+        {
+            RenderShot(renderShotW, renderShotH, renderShotOptsPath, options: true, x: 0, y: 0);
+            return;
+        }
+
+        if (shotLoc && !string.IsNullOrEmpty(shotLocPath))
+        {
+            RenderShot(renderShotW, renderShotH, shotLocPath, options: false, x: shotLocX, y: shotLocY);
+            return;
+        }
+
+        if (shotOptsLoc && !string.IsNullOrEmpty(shotOptsLocPath))
+        {
+            RenderShot(renderShotW, renderShotH, shotOptsLocPath, options: true, x: shotOptsLocX, y: shotOptsLocY);
+            return;
+        }
+
+        if (listMonitors)
+        {
+            ListMonitors();
             return;
         }
 
@@ -134,8 +188,14 @@ internal static class Program
         string? dir = System.IO.Path.GetDirectoryName(path);
         string baseName = System.IO.Path.GetFileNameWithoutExtension(path);
         var form = new MainForm { ShowInTaskbar = false };
-        // frames: (width, height, showOptions)
-        var frames = new[] { (820, 540, false), (1120, 720, false), (820, 540, true), (1120, 720, true) };
+        // Render borderless so the captured client area EXACTLY equals the target height --
+        // no title bar eating into the space, no non-client chrome in the bitmap. This is a
+        // faithful worst-case test of the scale-to-fit layout (the real app's tightest client
+        // is ~560px at the minimum window, so we test a few heights around and below that).
+        form.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+        form.MinimumSize = new System.Drawing.Size(0, 0);
+        // frames: (width, height, showOptions). The options tab is the clipping-prone one.
+        var frames = new[] { (680, 560, true), (680, 600, true), (820, 640, true), (1120, 720, true), (680, 600, false), (1120, 720, false) };
         int step = 0;
         var timer = new System.Windows.Forms.Timer { Interval = 650 };
         timer.Tick += (s, e) =>
@@ -146,8 +206,19 @@ internal static class Program
             form.ClientSize = new System.Drawing.Size(fw, fh);
             form.PreviewDemo();
             if (opts) form.ShowOptionsTab();
-            using var bmp = new System.Drawing.Bitmap(fw, fh);
-            form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, fw, fh));
+            // Flush any deferred layout/paint so DrawToBitmap captures the final state, not a
+            // stale pre-layout frame.
+            System.Windows.Forms.Application.DoEvents();
+            form.PerformLayout();
+            form.Invalidate(true);
+            form.Update();
+            System.Windows.Forms.Application.DoEvents();
+            // Capture the form's ACTUAL client size (DPI-scaled) so the whole window is
+            // rendered, not just a fixed-pixel slice. This keeps visual QA correct on any DPI.
+            int bw = form.ClientSize.Width;
+            int bh = form.ClientSize.Height;
+            using var bmp = new System.Drawing.Bitmap(bw, bh);
+            form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, bw, bh));
             string tag = opts ? "options" : "monitor";
             string outPath = System.IO.Path.Combine(string.IsNullOrEmpty(dir) ? "." : dir, $"{baseName}_{fw}x{fh}_{tag}.png");
             bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
@@ -158,18 +229,65 @@ internal static class Program
         Application.Run(form);
     }
 
-    private static void RenderShot(int w, int h, string path)
+    private static void ListMonitors()
+    {
+        var proc = new MonEnumProc(MonCb);
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, proc, IntPtr.Zero);
+    }
+
+    private static bool MonCb(IntPtr h, IntPtr clip, ref MonRect r, IntPtr d)
+    {
+        int dpiX, dpiY;
+        GetDpiForMonitor(h, 0, out dpiX, out dpiY);
+        MonInfo mi = new MonInfo(); mi.cbSize = 40;
+        GetMonitorInfo(h, ref mi);
+        bool primary = (mi.dwFlags & 1) != 0;
+        System.Console.WriteLine($"monitor L={mi.rcMonitor.L} T={mi.rcMonitor.T} R={mi.rcMonitor.R} B={mi.rcMonitor.B}  W={mi.rcMonitor.R-mi.rcMonitor.L} H={mi.rcMonitor.B-mi.rcMonitor.T}  dpi={dpiX}x{dpiY}  {(primary ? "[PRIMARY]" : "")}");
+        return true;
+    }
+
+    private delegate bool MonEnumProc(IntPtr h, IntPtr clip, ref MonRect r, IntPtr d);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MonRect { public int L, T, R, B; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct MonInfo { public int cbSize; public MonRect rcMonitor; public MonRect rcWork; public int dwFlags; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr h, IntPtr clip, MonEnumProc f, IntPtr d);
+    [System.Runtime.InteropServices.DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr h, int type, out int x, out int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr h, ref MonInfo mi);
+
+    private static void RenderShot(int w, int h, string path, bool options, int x, int y)
     {
         var form = new MainForm { ShowInTaskbar = false, StartPosition = FormStartPosition.CenterScreen };
+        form.SuspendPolling();
         form.ClientSize = new System.Drawing.Size(w, h);
         form.PreviewDemo();
+        if (options) form.ShowOptionsTab();
         form.Show();
-        var timer = new System.Windows.Forms.Timer { Interval = 950 };
+        bool moveTo = (x != 0 || y != 0);
+        bool moved = false;
+        var timer = new System.Windows.Forms.Timer { Interval = 450 };
         timer.Tick += (s, e) =>
         {
+            if (moveTo && !moved)
+            {
+                moved = true;
+                form.Location = new System.Drawing.Point(x, y);
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(500);
+                Application.DoEvents();
+                return;
+            }
             timer.Stop();
+            // Re-assert the demo snapshot so the CPU card's metric lines are populated
+            // even though the background sensor poll (empty in a non-admin render) would
+            // otherwise overwrite them with dashes. This is render-harness only.
+            form.PreviewDemo();
+            if (options) form.ShowOptionsTab();
             Application.DoEvents();
-            System.Threading.Thread.Sleep(250);
+            System.Threading.Thread.Sleep(300);
             Application.DoEvents();
             var r = new System.Drawing.Rectangle(form.Left, form.Top, form.Width, form.Height);
             using var bmp = new System.Drawing.Bitmap(r.Width, r.Height);

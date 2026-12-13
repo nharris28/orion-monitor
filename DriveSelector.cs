@@ -111,11 +111,12 @@ internal sealed class DriveSelector : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.GlyphSize, s) - CardScale.L(40, s)), CardScale.L(20, s));
+        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.DriveGlyphW, s) - CardScale.L(40, s)), CardScale.L(20, s));
 
-        int gs = CardScale.L(UiLayout.GlyphSize, s);
-        _glyph.Size = new Size(gs, gs);
-        _glyph.Location = new Point(w - gs - pad, CardScale.L(UiLayout.GlyphTop, s));
+        int ggw = CardScale.L(UiLayout.DriveGlyphW, s);
+        int ggh = CardScale.L(UiLayout.GlyphSize, s);
+        _glyph.Size = new Size(ggw, ggh);
+        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
 
         // Bottom bar, sized exactly like the other cards so its height matches at every DPI
         // (previously it kept a fixed 12px anchor and looked thinner than the CPU/RAM/GPU bars).

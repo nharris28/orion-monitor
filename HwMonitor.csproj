@@ -17,6 +17,8 @@
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <EmbeddedResource Include="logo.png" />
     <EmbeddedResource Include="ram_icon.png" />
+    <EmbeddedResource Include="ssd_icon.png" />
+    <EmbeddedResource Include="gpu_icon.png" />
     <EmbeddedResource Include="orion.ico" />
   </ItemGroup>
 
