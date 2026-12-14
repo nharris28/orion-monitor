@@ -91,8 +91,10 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
 
         int gw = CardScale.L(glyph.UnscaledBox.w, s);
         int gh = CardScale.L(glyph.UnscaledBox.h, s);
+        // Shift the glyph left when the in-card remove (X) button is visible so the two never overlap.
+        int inset = card is CardPanel cp ? cp.GlyphRightInset : 0;
         glyph.Size = new Size(gw, gh);
-        glyph.Location = new Point(cw - gw - pad, CardScale.L(GlyphTop, s));
+        glyph.Location = new Point(cw - gw - pad - inset, CardScale.L(GlyphTop, s));
 
         big.Font = f.Big;
         big.Location = new Point(pad, CardScale.L(BigTempTop, s));

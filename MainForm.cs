@@ -62,6 +62,10 @@ public sealed partial class MainForm : Form, IMessageFilter
     // Diagnostics log (OFF by default): when enabled, a compact line is appended per
     // tick to a small, size-rotated file. When off the app writes nothing to disk.
     private bool _recordLog;
+
+    // Drag log (OFF by default, session-only): when enabled, card drag/move events are
+    // appended to a small diagnostic file. Off = zero writes, no mouse tracking at all.
+    private bool _dragLogEnabled;
     private readonly string _logPath = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Orion Monitor", "orion.log");
@@ -71,18 +75,12 @@ public sealed partial class MainForm : Form, IMessageFilter
     private Panel _dot = null!;
     private Panel _headerLine = null!;
 
-    // cards
-    private CardPanel _cpuCard = null!;
-    private CardPanel _ramCard = null!;
-    private Label _cpuBig = null!, _cpuSub1 = null!, _cpuSub2 = null!, _cpuSub3 = null!;
-    private Label _ramBig = null!, _ramSub1 = null!, _ramSub2 = null!, _ramSub3 = null!;
-    private LoadBar _cpuBar = null!, _ramBar = null!;
-    private UsageRing _cpuRing = null!, _ramRing = null!;
-    private Label _cpuTitle = null!, _ramTitle = null!;
-
-    // device pickers: a GPU dropdown card and a storage-drive dropdown card, styled identically
-    private GpuSelector _gpuSelector = null!;
-    private DriveSelector _driveSelector = null!;
+    // cards: a dynamic set (at most one per type), built from the persisted card order.
+    // Cards are added/removed at runtime via the footer "+" button and the in-card X.
+    private PlusButton _plusBtn = null!;
+    private bool _addMenuOpen;
+    private int _rowPitch = 257;   // client-height delta of one grid row (recomputed in the ctor)
+    private int _displayRows = 2;  // grid rows currently laid out; the window height follows it
 
     // footer
     private Panel _footerLine = null!;
@@ -101,8 +99,8 @@ public sealed partial class MainForm : Form, IMessageFilter
     private SegButton _win10 = null!, _win30 = null!, _win60 = null!;
     private WindowInput _winCustomInput = null!;
     private Label _winCustomHint = null!;
-    private Label _logHint = null!, _exportHint = null!;
-    private SegButton _recordBtn = null!, _exportBtn = null!;
+    private Label _logHint = null!, _exportHint = null!, _dragLogHint = null!;
+    private SegButton _recordBtn = null!, _exportBtn = null!, _dragLogBtn = null!;
     private Label _defaultsHint = null!;
     private SegButton _restoreBtn = null!;
     private Label _updateHint = null!;
@@ -122,7 +120,8 @@ public sealed partial class MainForm : Form, IMessageFilter
     public MainForm()
     {
         Settings.Load();
-        _cardOrder = Settings.GetCardOrder(); // validated permutation of the four card ids
+        Application.AddMessageFilter(this); // drag-to-swap filter must see all messages
+        _cardOrder = Settings.GetCardOrder(); // validated list of the active card ids
         Text = "Orion Monitor";
         BackColor = Bg;
         ForeColor = Hi;
@@ -132,9 +131,20 @@ public sealed partial class MainForm : Form, IMessageFilter
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(820, 600);
         MinimumSize = new Size(680, 600);
+        // One grid row is worth this many client pixels at the default window size; the
+        // window grows/shrinks by whole row pitches when cards are added or removed so
+        // cards keep their standard proportions.
+        _rowPitch = Math.Max(120, (600 - UiLayout.HeaderH - UiLayout.FooterH - 14 + UiLayout.Gap) / 2);
         DoubleBuffered = true;
         try { var appIcon = LoadIcon(); if (appIcon != null) Icon = appIcon; } catch { }
         BuildUi();
+        ResizeForCardCount(); // shrink/grow the window to match the restored card count
+#if ORION_TEST
+        // QA harness hook: boot directly into move mode so the unlocked-state visuals
+        // (X buttons, "+" button) can be captured without any user interaction.
+        if (Environment.GetEnvironmentVariable("ORION_TEST_UNLOCK") == "1") ToggleMoveMode();
+        if (Environment.GetEnvironmentVariable("ORION_TEST_MENU") == "1") Shown += (s, e) => ShowAddCardMenu();
+#endif
 
         // Wire the refresh timer to the update handler. Without this the engine does a
         // single read at startup and then never refreshes again (data looks "static").
@@ -227,8 +237,8 @@ public sealed partial class MainForm : Form, IMessageFilter
             Invoke(() =>
             {
                 SetFooter();
-                _driveSelector.Populate(computer.Hardware);
-                _gpuSelector.Populate(computer.Hardware);
+                foreach (var d in FindCardPanels<DriveSelector>("storage")) d.Populate(computer.Hardware);
+                foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.Populate(computer.Hardware);
                 OnTick(this, EventArgs.Empty);
                 if (!_pollSuspended) _timer.Start();
             });
@@ -242,8 +252,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         string cpu = CleanChipName(hw.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu)?.Name);
         string gpu = CleanChipName(hw.FirstOrDefault(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)?.Name);
         string ram = RamName();
-        _cpuTitle.Text = Settings.Get("cpu") is { Length: > 0 } cpuR ? cpuR : cpu;
-        _ramTitle.Text = Settings.Get("ram") is { Length: > 0 } ramR ? ramR : ram;
+        foreach (var ce in FindCards("cpu"))
+            if (ce.Title != null) ce.Title.Text = Settings.Get("cpu") is { Length: > 0 } cpuR ? cpuR : cpu;
+        foreach (var re in FindCards("ram"))
+            if (re.Title != null) re.Title.Text = Settings.Get("ram") is { Length: > 0 } ramR ? ramR : ram;
         int ssds = hw.Count(h => h.HardwareType == HardwareType.Storage);
         _footerLeft.Text = $"cpu {cpu}   ·   gpu {gpu}   ·   {ssds} drive{(ssds == 1 ? "" : "s")}".ToLowerInvariant();
     }
@@ -569,27 +581,33 @@ public sealed partial class MainForm : Form, IMessageFilter
         _lastSnap = s;
         _hasSnap = true;
 
-        _cpuBig.Text = s.CpuTemp > 0 ? TempStr(s.CpuTemp) : "–";
-        // Three single-line, right-aligned labels — one metric per line so nothing can
-        // clip: core max (peak), core avg (mean of all cores), then volts/watts/amps.
-        _cpuSub1.Text = s.CpuCoreMax > 0 ? $"core max   {TempStr(s.CpuCoreMax)}" : "core max   –";
-        _cpuSub2.Text = s.CpuCoreAvg > 0 ? $"core avg   {TempStr(s.CpuCoreAvg)}" : "";
-        _cpuSub3.Text = Metrics(s.CpuVolt, s.CpuPower, s.CpuCurrent);
-        _cpuBar.Value = TempBarValue(s.CpuTemp, 100);
-        _cpuRing.Value = (float)Math.Clamp(s.CpuLoad / 100.0, 0, 1);
+        foreach (var ce in FindCards("cpu"))
+        {
+            ce.Big!.Text = s.CpuTemp > 0 ? TempStr(s.CpuTemp) : "–";
+            // Three single-line, right-aligned labels — one metric per line so nothing can
+            // clip: core max (peak), core avg (mean of all cores), then volts/watts/amps.
+            ce.Sub1!.Text = s.CpuCoreMax > 0 ? $"core max   {TempStr(s.CpuCoreMax)}" : "core max   –";
+            ce.Sub2!.Text = s.CpuCoreAvg > 0 ? $"core avg   {TempStr(s.CpuCoreAvg)}" : "";
+            ce.Sub3!.Text = Metrics(s.CpuVolt, s.CpuPower, s.CpuCurrent);
+            ce.Bar!.Value = TempBarValue(s.CpuTemp, 100);
+            ce.Ring!.Value = (float)Math.Clamp(s.CpuLoad / 100.0, 0, 1);
+        }
 
-        _ramBig.Text = s.RamTempMax > 0 ? TempStr(s.RamTempMax) : "–";
-        _ramSub1.Text = "";
-        _ramSub2.Text = "";
-        _ramSub3.Text = "";
-        _ramBar.Value = TempBarValue(s.RamTempMax, 100);
-        _ramRing.Value = (float)Math.Clamp(s.RamLoad / 100.0, 0, 1);
+        foreach (var re in FindCards("ram"))
+        {
+            re.Big!.Text = s.RamTempMax > 0 ? TempStr(s.RamTempMax) : "–";
+            re.Sub1!.Text = "";
+            re.Sub2!.Text = "";
+            re.Sub3!.Text = "";
+            re.Bar!.Value = TempBarValue(s.RamTempMax, 100);
+            re.Ring!.Value = (float)Math.Clamp(s.RamLoad / 100.0, 0, 1);
+        }
 
         // Live device pickers (GPU + drives) read the selected hardware's sensors directly,
         // so refresh them here on every tick to keep the big readouts, detail lines, and
         // list labels current.
-        _gpuSelector.RefreshTemps();
-        _driveSelector.RefreshTemps();
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
 
         if (_recordLog) WriteSensorLine(s);
 
@@ -602,14 +620,11 @@ public sealed partial class MainForm : Form, IMessageFilter
     private void AnimTick(object? sender, EventArgs e)
     {
         bool any = false;
-        any |= _cpuBar.Animate();
-        any |= _ramBar.Animate();
-        any |= _cpuRing.Animate();
-        any |= _ramRing.Animate();
-        any |= _gpuSelector.GetBar().Animate();
-        any |= _gpuSelector.GetRing().Animate();
-        any |= _driveSelector.GetBar().Animate();
-        any |= _driveSelector.GetRing().Animate();
+        foreach (CardEntry entry in _cards)
+        {
+            any |= entry.Bar!.Animate();
+            any |= entry.Ring!.Animate();
+        }
         if (!any) _animTimer.Stop();
     }
 
@@ -633,10 +648,10 @@ public sealed partial class MainForm : Form, IMessageFilter
             CpuTemp = 52, CpuCoreMax = 58, CpuCoreAvg = 47, CpuVolt = 1.18, CpuPower = 41, CpuLoad = 33,
             RamLoad = 84
         });
-        _driveSelector.DemoPopulate();
-        _cpuTitle.Text = "Intel Core i7-14700K";
-        _gpuSelector.DemoPopulate();
-        _ramTitle.Text = "Samsung DDR5 \u00b7 32 GB";
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.DemoPopulate();
+        foreach (var ce in FindCards("cpu")) if (ce.Title != null) ce.Title.Text = "Intel Core i7-14700K";
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.DemoPopulate();
+        foreach (var re in FindCards("ram")) if (re.Title != null) re.Title.Text = "Samsung DDR5 \u00b7 32 GB";
         SetStatus("preview", true);
     }
 
@@ -644,7 +659,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     internal void ShowOptionsTab() => ShowTab(false);
 
     // Test-only: open the GPU device menu (a real top-level popup) for a screen capture.
-    internal Form? OpenGpuPickerForTest() => _gpuSelector.OpenPickerForTest();
+    internal Form? OpenGpuPickerForTest() => FindCardPanel<GpuSelector>("gpu")?.OpenPickerForTest();
 
     // ---------------- ui ----------------
 
@@ -668,13 +683,16 @@ public sealed partial class MainForm : Form, IMessageFilter
         _tabIndicator = new Panel { BackColor = Hi, Height = 2 };
         Controls.Add(_tabIndicator);
 
-        // monitor panel holds the four sensor cells + footer
+        // monitor panel holds the sensor cards (a dynamic set) + footer
         _monitorPanel = new Panel { BackColor = Bg };
         Controls.Add(_monitorPanel);
-        _monitorPanel.Controls.Add(_cpuCard = MakeCard("cpu", GlyphKind.Cpu, out _cpuTitle, out _cpuBig, out _cpuSub1, out _cpuSub2, out _cpuSub3, out _cpuBar, out _cpuRing));
-        _monitorPanel.Controls.Add(_gpuSelector = new GpuSelector());
-        _monitorPanel.Controls.Add(_ramCard = MakeCard("ram", GlyphKind.Ram, out _ramTitle, out _ramBig, out _ramSub1, out _ramSub2, out _ramSub3, out _ramBar, out _ramRing));
-        _monitorPanel.Controls.Add(_driveSelector = new DriveSelector());
+
+        // Cards are built from the persisted card order, so the set the user left behind
+        // last time is restored exactly. Drag/swap handling is driven by the
+        // application-wide message filter (see MainForm.Cards.cs), which sees every
+        // raw mouse message in the app's queue — no per-control wiring, no dead spots.
+        foreach (string id in _cardOrder) CreateAndRegisterCard(id);
+
         _monitorPanel.Controls.Add(_footerLine = new Panel { BackColor = Line, Height = 1 });
         _monitorPanel.Controls.Add(_footerLeft = new Label { Text = "", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg });
         // Lock icon button (footer, bottom-right): closed padlock = cards locked, open
@@ -682,24 +700,11 @@ public sealed partial class MainForm : Form, IMessageFilter
         // the two cards swap places and the order is remembered.
         _lockBtn = new LockButton(ToggleMoveMode);
         _monitorPanel.Controls.Add(_lockBtn);
-
-        // Card rearrangement: map slot order -> cards by id. Drag handling is driven by
-        // the application-wide message filter (see MainForm.Cards.cs), which sees every
-        // raw mouse message in the app's queue — no per-control wiring, no dead spots.
-        _cardById = new Dictionary<string, CardPanel>(StringComparer.Ordinal)
-        {
-            ["cpu"] = _cpuCard,
-            ["ram"] = _ramCard,
-            ["gpu"] = _gpuSelector,
-            ["storage"] = _driveSelector
-        };
-        Application.AddMessageFilter(this);
-
-        // Right-click any card title to rename it; the name is remembered across launches.
-        _cpuTitle.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) RenameCardTitle(_cpuTitle, "cpu", _cpuTitle.Text, n => _cpuTitle.Text = n); };
-        _ramTitle.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) RenameCardTitle(_ramTitle, "ram", _ramTitle.Text, n => _ramTitle.Text = n); };
-        _gpuSelector.RenameRequested += () => RenameDevice(_gpuSelector.Picker, _gpuSelector.SelectedRealName, "gpu", _gpuSelector.SelectedDisplayName(), _gpuSelector.RefreshTemps);
-        _driveSelector.RenameRequested += () => RenameDevice(_driveSelector.Picker, _driveSelector.SelectedRealName, "storage", _driveSelector.SelectedDisplayName(), _driveSelector.RefreshTemps);
+        // "+" icon button (footer, next to the padlock): always visible, greyed out
+        // while locked; opens the add-card menu.
+        _plusBtn = new PlusButton(ShowAddCardMenu); // always visible; greyed out while locked
+        _monitorPanel.Controls.Add(_plusBtn);
+        ApplyMoveModeVisuals(); // boot in locked state: "+" greyed, no X buttons on cards
 
         // Options panel. AutoScroll is deliberately OFF: the content is measured and scaled to
         // fit the panel on every resize (see UiLayout.ScaleOptionsCards), so it never needs to scroll.
@@ -742,6 +747,8 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Scale the whole card interior (text, glyph, ring, bar) with its size on every resize.
         Panel cCard = card; Label cTitle = titleL, cBig = big, cS1 = sub1, cS2 = sub2, cS3 = sub3; Glyph cGlyph = glyph; LoadBar cBar = bar;
         card.SizeChanged += (s, e) => UiLayout.ScaleCard(cCard, cTitle, cGlyph, cBig, cS1, cS2, cS3, cBar, ringRef);
+        // Selector cards may shift the glyph left when the title row grows (see GlyphRightInset).
+        card.GlyphInsetChanged += () => UiLayout.ScaleCard(cCard, cTitle, cGlyph, cBig, cS1, cS2, cS3, cBar, ringRef);
         UiLayout.ScaleCard(card, titleL, glyph, big, sub1, sub2, sub3, bar, ring);
 
         return card;
@@ -751,7 +758,7 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private void LayoutUi()
     {
-        if (_cpuCard is null) return;
+        if (_monitorPanel is null) return;
 
         int w = ClientSize.Width;
         int h = ClientSize.Height;
@@ -792,27 +799,37 @@ public sealed partial class MainForm : Form, IMessageFilter
         int contentTop = 8;
         int contentBottom = h - footerH - 6;
         int contentHeight = Math.Max(160, contentBottom - contentTop);
-        int colW = (w - margin * 2 - gap) / 2;
-        int leftX = margin;
-        int rightX = margin + colW + gap;
-        int halfH = (contentHeight - gap) / 2;
 
-        // Slot rects: 0 = top-left, 1 = bottom-left, 2 = top-right, 3 = bottom-right.
-        _slotRects[0] = new Rectangle(leftX, contentTop, colW, halfH);
-        _slotRects[1] = new Rectangle(leftX, contentTop + halfH + gap, colW, contentHeight - halfH - gap);
-        _slotRects[2] = new Rectangle(rightX, contentTop, colW, halfH);
-        _slotRects[3] = new Rectangle(rightX, contentTop + halfH + gap, colW, contentHeight - halfH - gap);
+        // The grid adapts to however many cards are in use: 1 card -> full width;
+        // 2+ cards -> two columns, with rows distributed evenly down each column.
+        int n = _cardOrder.Length;
+        int cols = n <= 1 ? 1 : 2;
+        int rows = (n + cols - 1) / cols;
+        int colW = (w - margin * 2 - (cols - 1) * gap) / cols;
+        int rowH = (contentHeight - (rows - 1) * gap) / rows;
+
+        // Slot rects, filled column-first: 0 = top-left, 1 = below it, ... then the next column.
+        _slotRects.Clear();
+        for (int i = 0; i < n; i++)
+        {
+            int col = i / rows, row = i % rows;
+            // The last row in each column absorbs the leftover pixels so columns stay flush.
+            int hgt = row == rows - 1 ? contentHeight - row * (rowH + gap) : rowH;
+            _slotRects.Add(new Rectangle(margin + col * (colW + gap), contentTop + row * (rowH + gap), colW, hgt));
+        }
 
         // Each card occupies the slot named by the user's arrangement (_cardOrder).
-        for (int i = 0; i < _slotRects.Length; i++)
-            _cardById[_cardOrder[i]].Bounds = _slotRects[i];
+        for (int i = 0; i < n; i++)
+            _cards[i].Panel.Bounds = _slotRects[i];
 
         _footerLine.Bounds = new Rectangle(0, h - footerH, w, 1);
         _footerLeft.Location = new Point(UiLayout.Margin, h - footerH + 10);
 
-        // Lock icon sits at the footer's bottom-right, vertically centred in the footer strip.
+        // Lock and "+" icons sit at the footer's bottom-right, vertically centred in the footer strip.
         const int lockS = 28;
         _lockBtn.Bounds = new Rectangle(w - UiLayout.Margin - lockS, h - footerH + (footerH - lockS) / 2, lockS, lockS);
+        if (_plusBtn != null)
+            _plusBtn.Bounds = new Rectangle(w - UiLayout.Margin - lockS * 2 - 6, h - footerH + (footerH - lockS) / 2, lockS, lockS);
     }
 
     private void LayoutOptionsPanel()
@@ -873,10 +890,14 @@ public sealed partial class MainForm : Form, IMessageFilter
         var cardDiag = new OptionCard { Title = "Diagnostics" };
         _logHint = MakeHint("Off by default; writes a small rotating log when on.");
         _recordBtn = new SegButton("Record Log", ToggleRecordLog) { Surface = Card };
+        _dragLogHint = MakeHint("Off by default; records card drag events only when on.");
+        _dragLogBtn = new SegButton("Drag Log", ToggleDragLog) { Surface = Card };
         _exportHint = MakeHint("Saves every sensor reading to a shareable text file.");
         _exportBtn = new SegButton("Export Sensor Report", ExportSensorReport) { Surface = Card };
         cardDiag.AddRow(_logHint);
         cardDiag.AddRow(_recordBtn);
+        cardDiag.AddRow(_dragLogHint);
+        cardDiag.AddRow(_dragLogBtn);
         cardDiag.AddRow(_exportHint);
         cardDiag.AddRow(_exportBtn);
 
@@ -937,6 +958,15 @@ public sealed partial class MainForm : Form, IMessageFilter
         // A single marker line when enabling so the log has a clear start; disabling
         // writes nothing -- the moment it is off, the app writes no disk at all.
         if (_recordLog) WriteMarker("Record Log enabled");
+    }
+
+    private void ToggleDragLog()
+    {
+        _dragLogEnabled = !_dragLogEnabled;
+        _dragLogBtn.SetSelected(_dragLogEnabled);
+        // A single marker line when enabling so the log has a clear start; disabling
+        // writes nothing -- the moment it is off, the app writes no disk at all.
+        if (_dragLogEnabled) DragLog("Drag Log enabled");
     }
 
     /// <summary>
@@ -1085,13 +1115,16 @@ public sealed partial class MainForm : Form, IMessageFilter
     private void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, card arrangement, temperature unit, and storage graph window to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, and storage graph window to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 
         Settings.ResetToDefaults();
         _cardOrder = Settings.GetCardOrder();
+        SyncCardsToOrder();    // recreate any cards the user removed
+        ResizeForCardCount();  // window height follows the restored row count
         LayoutMonitorPanel(); // snap the cards back into their default slots
+        ApplyMoveModeVisuals(); // lock visuals back to the default state
 
         // Reflect the defaults in the in-memory UI state so the app matches immediately.
         _tempUnit = TempUnit.C;
@@ -1103,11 +1136,16 @@ public sealed partial class MainForm : Form, IMessageFilter
             _recordBtn.SetSelected(false);
             WriteMarker("Record Log disabled");
         }
+        if (_dragLogEnabled)
+        {
+            _dragLogEnabled = false;
+            _dragLogBtn.SetSelected(false);
+        }
 
         // Snap card titles back to their hardware names and refresh the GPU/storage dropdowns.
         SetFooter();
-        _gpuSelector.RefreshTemps();
-        _driveSelector.RefreshTemps();
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
 
         // Re-render the latest snapshot so bars, rings, and temps stay in sync with the unit reset.
         if (_hasSnap) Apply(_lastSnap);
@@ -1134,7 +1172,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         if (monitor)
         {
             if (_hasSnap) Apply(_lastSnap);
-            _driveSelector.RefreshTemps();
+            foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
         }
     }
 
@@ -1144,7 +1182,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         _tempUnit = u;
         UpdateUnitSelection();
         if (_hasSnap) Apply(_lastSnap);
-        _driveSelector.RefreshTemps();
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
     }
 
     // Storage activity-graph window length (seconds). Applied live to the chart and
@@ -1156,8 +1194,239 @@ public sealed partial class MainForm : Form, IMessageFilter
         _win30.SetSelected(seconds == 30);
         _win60.SetSelected(seconds == 60);
         if (_winCustomInput != null) _winCustomInput.Value = seconds;
-        _driveSelector.SetGraphWindow(seconds);
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.SetGraphWindow(seconds);
         Settings.SetIoWindow(seconds);
+    }
+
+    // ---------------- dynamic cards: add / remove / resize ----------------
+
+    // Card lookup helpers. Duplicate cards are allowed, so a type id is not unique:
+    // FindCard returns the first match (one-off uses), while FindCards/FindCardPanels
+    // return every card of that type (live sensor updates must reach ALL duplicates).
+    private CardEntry? FindCard(string id)
+    {
+        foreach (var e in _cards) if (string.Equals(e.Id, id, StringComparison.Ordinal)) return e;
+        return null;
+    }
+    private List<CardEntry> FindCards(string id)
+    {
+        var list = new List<CardEntry>();
+        foreach (var e in _cards) if (string.Equals(e.Id, id, StringComparison.Ordinal)) list.Add(e);
+        return list;
+    }
+    private T? FindCardPanel<T>(string id) where T : CardPanel => FindCard(id)?.Panel as T;
+    private IEnumerable<T> FindCardPanels<T>(string id) where T : CardPanel => FindCards(id).Select(e => e.Panel).OfType<T>();
+
+    private CardEntry CreateCardEntry(string id) => id switch
+    {
+        "cpu" => CreateBasicCard("cpu", GlyphKind.Cpu),
+        "ram" => CreateBasicCard("ram", GlyphKind.Ram),
+        "gpu" => CreateSelectorCard(new GpuSelector(), "gpu"),
+        "storage" => CreateSelectorCard(new DriveSelector(), "storage"),
+        _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown card id")
+    };
+
+    /// <summary>The simple line-art cards (CPU / RAM): text, glyph, temperature bar, and
+    /// usage ring, wired through the shared ScaleCard resize pass.</summary>
+    private CardEntry CreateBasicCard(string id, GlyphKind kind)
+    {
+        var entry = new CardEntry();
+        entry.Panel = MakeCard(id, kind, out Label titleL, out Label big, out Label sub1, out Label sub2, out Label sub3, out LoadBar bar, out UsageRing ring);
+        entry.Title = titleL; entry.Big = big; entry.Sub1 = sub1; entry.Sub2 = sub2; entry.Sub3 = sub3;
+        entry.Bar = bar; entry.Ring = ring;
+        // Right-click the title to rename it; the name is remembered across launches.
+        titleL.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) RenameCardTitle(titleL, id, titleL.Text, n => titleL.Text = n); };
+        return entry;
+    }
+
+    /// <summary>The selector cards (GPU / storage drive): they own their internals, so
+    /// only the bar and ring are registered for the shared animation pass.</summary>
+    private CardEntry CreateSelectorCard(CardPanel panel, string id)
+    {
+        var entry = new CardEntry { Panel = panel };
+        switch (panel)
+        {
+            case GpuSelector g:
+                entry.Bar = g.GetBar();
+                entry.Ring = g.GetRing();
+                g.RenameRequested += () => RenameDevice(g.Picker, g.SelectedRealName, "gpu", g.SelectedDisplayName(), g.RefreshTemps);
+                if (_computer != null) g.Populate(_computer.Hardware);
+                break;
+            case DriveSelector d:
+                entry.Bar = d.GetBar();
+                entry.Ring = d.GetRing();
+                d.RenameRequested += () => RenameDevice(d.Picker, d.SelectedRealName, "storage", d.SelectedDisplayName(), d.RefreshTemps);
+                if (_computer != null) d.Populate(_computer.Hardware);
+                break;
+        }
+        return entry;
+    }
+
+    private void CreateAndRegisterCard(string id)
+    {
+        CardEntry entry = CreateCardEntry(id);
+        entry.Id = id;
+        _cards.Add(entry); // _cards stays index-aligned with _cardOrder
+        _monitorPanel.Controls.Add(entry.Panel);
+        AttachCloseButton(entry);
+    }
+
+    /// <summary>Attaches the circled-X remove button (visible only in move mode) and keeps
+    /// it pinned to the card's upper-right corner through every resize.</summary>
+    private void AttachCloseButton(CardEntry entry)
+    {
+        var x = new CloseCircleButton(() => RemoveCard(entry));
+        entry.CloseBtn = x;
+        entry.Panel.Controls.Add(x);
+        x.BringToFront();
+        entry.Panel.SizeChanged += (s, e) => PositionCloseButton(entry);
+        PositionCloseButton(entry);
+    }
+
+    private static void PositionCloseButton(CardEntry entry)
+    {
+        if (entry.CloseBtn == null) return;
+        int s = entry.CloseBtn.Width;
+        entry.CloseBtn.Bounds = new Rectangle(entry.Panel.ClientSize.Width - s - 6, 6, s, s);
+    }
+
+    private void AddCard(string id)
+    {
+        // Duplicates are allowed: the same card type may appear more than once
+        // (e.g. two storage cards, each showing a different drive).
+        CreateAndRegisterCard(id);
+        _cardOrder = _cardOrder.Concat(new[] { id }).ToArray();
+        Settings.SetCardOrder(_cardOrder);
+        ResizeForCardCount();
+        LayoutMonitorPanel();
+        ApplyMoveModeVisuals();
+        if (_computer != null) SetFooter();
+    }
+
+    private void RemoveCard(CardEntry entry)
+    {
+        if (_cardOrder.Length <= 1) return; // the last card can never be removed
+        int idx = _cards.IndexOf(entry);   // reference equality: CardEntry doesn't override Equals
+        if (idx < 0) return;               // already removed
+        CancelDrag(); // defensive: the card being removed may be mid-drag
+        _cards.RemoveAt(idx);
+        _monitorPanel.Controls.Remove(entry.Panel);
+        entry.Panel.Dispose();
+        _cardOrder = _cardOrder.Where((_, i) => i != idx).ToArray();
+        Settings.SetCardOrder(_cardOrder);
+        ResizeForCardCount();
+        LayoutMonitorPanel();
+        ApplyMoveModeVisuals();
+    }
+
+    /// <summary>Makes the live card set match the given order: removes unlisted cards and
+    /// recreates any that are missing. Used by Restore Defaults.</summary>
+    private void SyncCardsToOrder()
+    {
+        // Rebuild from scratch so the live cards match _cardOrder exactly, duplicates
+        // included: index i of _cards always pairs with _cardOrder[i].
+        foreach (CardEntry e in _cards)
+        {
+            _monitorPanel.Controls.Remove(e.Panel);
+            e.Panel.Dispose();
+        }
+        _cards.Clear();
+        foreach (string id in _cardOrder) CreateAndRegisterCard(id);
+    }
+
+    /// <summary>Grows/shrinks the window by whole row pitches so the card grid keeps its
+    /// standard proportions when cards are added or removed (height stays within the
+    /// 600px default; MinimumSize still governs the user's own resizing).</summary>
+    private void ResizeForCardCount()
+    {
+        int n = _cardOrder.Length;
+        int cols = n <= 1 ? 1 : 2;
+        int rows = (n + cols - 1) / cols;
+        if (rows == _displayRows) return;
+        int deltaRows = rows - _displayRows;
+        _displayRows = rows;
+        int targetH = Math.Max(300, ClientSize.Height + deltaRows * _rowPitch);
+        MinimumSize = new Size(MinimumSize.Width, Math.Min(targetH, 600));
+        ClientSize = new Size(ClientSize.Width, targetH);
+    }
+
+    private static readonly (string Id, string Label)[] CardTypes =
+    {
+        ("cpu", "CPU Temp"), ("gpu", "GPU Temp"), ("ram", "RAM Temp"), ("storage", "Storage Temp")
+    };
+
+    /// <summary>The menu shown by the footer "+" button: lists every card type, dimming
+    /// the ones already on screen. Only reachable while the app is unlocked.</summary>
+    private void ShowAddCardMenu()
+    {
+        if (_addMenuOpen || !_moveMode) return;
+        _addMenuOpen = true;
+        try
+        {
+            var form = new Form
+            {
+                FormBorderStyle = FormBorderStyle.None,
+                StartPosition = FormStartPosition.Manual,
+                ShowInTaskbar = false,
+                TopMost = true,
+                BackColor = Color.FromArgb(0x24, 0x24, 0x24),
+                Size = new Size(168, CardTypes.Length * 30 + 2)
+            };
+            var border = new Panel { Dock = DockStyle.Fill, BackColor = Line, Padding = new Padding(1) };
+            var inner = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                AutoScroll = false,
+                BackColor = Color.FromArgb(0x24, 0x24, 0x24),
+                Padding = new Padding(0),
+                Margin = new Padding(0)
+            };
+            border.Controls.Add(inner);
+            form.Controls.Add(border);
+
+            bool closed = false;
+            Action close = () => { if (!closed) { closed = true; form.Close(); } };
+            form.Deactivate += (s, e) => close();
+            form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) close(); };
+
+            foreach (var (id, label) in CardTypes)
+            {
+                // Every type is always clickable — duplicates are allowed.
+                var item = new Label
+                {
+                    Text = label,
+                    AutoSize = false,
+                    Size = new Size(166, 30),
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(12, 0, 0, 0),
+                    Font = new Font("Segoe UI", 9f),
+                    ForeColor = Theme.Hi,
+                    BackColor = Color.FromArgb(0x24, 0x24, 0x24),
+                    Cursor = Cursors.Hand
+                };
+                item.MouseEnter += (s, e) => item.BackColor = Color.FromArgb(0x2E, 0x2E, 0x2E);
+                item.MouseLeave += (s, e) => item.BackColor = Color.FromArgb(0x24, 0x24, 0x24);
+                item.Click += (s, e) => { AddCard(id); close(); };
+                inner.Controls.Add(item);
+            }
+
+            // Position: right edge aligned under the "+" button, opening downward; flips
+            // above the button if it would overflow the bottom of the monitor.
+            Point sp = _plusBtn.PointToScreen(Point.Empty);
+            int fh = form.Height;
+            int y = sp.Y + _plusBtn.Height + 4;
+            var wa = Screen.FromPoint(sp).WorkingArea;
+            if (y + fh > wa.Bottom) y = sp.Y - fh - 4;
+            form.Location = new Point(sp.X + _plusBtn.Width - form.Width, y);
+            form.Show();
+            form.Activate(); // take focus so clicking away raises Deactivate and closes the menu
+        }
+        finally
+        {
+            _addMenuOpen = false;
+        }
     }
 
     internal static Icon? LoadIcon()

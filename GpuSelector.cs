@@ -78,6 +78,7 @@ internal sealed class GpuSelector : CardPanel
         Controls.Add(_amps);
 
         SizeChanged += (s, e) => Relayout();
+        GlyphInsetChanged += () => Relayout();
         Relayout();
     }
 
@@ -97,7 +98,7 @@ internal sealed class GpuSelector : CardPanel
         int ggw = CardScale.L(UiLayout.GpuGlyphW, s);
         int ggh = CardScale.L(UiLayout.GlyphSize, s);
         _glyph.Size = new Size(ggw, ggh);
-        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
+        _glyph.Location = new Point(w - ggw - pad - GlyphRightInset, CardScale.L(UiLayout.GlyphTop, s));
 
         _bigTemp.Font = f.Big;
         _bigTemp.Location = new Point(pad, CardScale.L(UiLayout.BigTempTop, s));

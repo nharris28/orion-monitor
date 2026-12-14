@@ -25,6 +25,19 @@ internal class CardPanel : Panel
 
     private bool _moveMode;
     private bool _dropTarget;
+    private int _glyphRightInset;
+
+    /// <summary>Fired when <see cref="GlyphRightInset"/> changes so the owner can
+    /// reposition the top-right glyph.</summary>
+    public event Action? GlyphInsetChanged;
+
+    /// <summary>Extra pixels to shift the card's top-right glyph left, used to make
+    /// room for the in-card remove (X) button while move mode is on.</summary>
+    public int GlyphRightInset
+    {
+        get => _glyphRightInset;
+        set { if (_glyphRightInset != value) { _glyphRightInset = value; GlyphInsetChanged?.Invoke(); Invalidate(); } }
+    }
 
     /// <summary>When true the border is drawn in the mid grey to signal the card can be
     /// dragged to another slot (move mode). Setting it repaints the border.</summary>

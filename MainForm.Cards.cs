@@ -27,9 +27,9 @@ public sealed partial class MainForm
     // --- state ---
     private bool _moveMode;
     private LockButton _lockBtn = null!;
-    private string[] _cardOrder = null!;                       // slot index (0..3) -> card id
-    private Dictionary<string, CardPanel> _cardById = null!;     // card id -> card
-    private readonly Rectangle[] _slotRects = new Rectangle[4];   // filled by LayoutMonitorPanel
+    private string[] _cardOrder = null!;                          // slot index -> card id
+    private readonly List<CardEntry> _cards = new();                 // live card entries, index-aligned with _cardOrder (duplicates allowed)
+    private readonly List<Rectangle> _slotRects = new();             // filled by LayoutMonitorPanel
 
     private CardPanel? _pendingDrag;   // pressed but below the movement threshold
     private CardPanel? _dragCard;      // actively dragging (has mouse capture)
@@ -47,10 +47,14 @@ public sealed partial class MainForm
 
     // --- move mode ---
 
-    private static void DragLog(string msg)
+    private void DragLog(string msg)
     {
-        if (Environment.GetEnvironmentVariable("ORION_DEBUG") != "1") return;
-        try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "orion_drag.log"), msg + "\n"); } catch { }
+        // Privacy-safe diagnostic log (OFF by default): toggled from Options > Diagnostics
+        // and session-only, so every launch starts with zero writes and no mouse tracking.
+        // When ON it appends timestamped drag/move events (never per-mouse-move) to
+        // %TEMP%\orion_drag.log, doubling as a support tool for "cards do not move".
+        if (!_dragLogEnabled) return;
+        try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "orion_drag.log"), DateTime.Now.ToString("HH:mm:ss") + "  " + msg + "\n"); } catch { }
     }
 
     private void ToggleMoveMode()
@@ -60,12 +64,27 @@ public sealed partial class MainForm
         _pendingDrag = null;
         _moveMode = !_moveMode;
         _lockBtn.Locked = !_moveMode; // closed padlock = locked; open padlock = move mode on
-        foreach (CardPanel card in _cardById.Values)
-        {
-            card.MoveMode = _moveMode;
-            card.Cursor = _moveMode ? Cursors.SizeAll : Cursors.Default;
-        }
+        ApplyMoveModeVisuals();
         if (!_moveMode) ClearDropHighlights();
+    }
+
+    /// <summary>Single place that applies the move-mode visuals to every card: border,
+    /// cursor, the footer "+" button, and each card's remove (X) button. The X buttons
+    /// only appear while move mode is on AND more than one card remains — the last card
+    /// can never be removed.</summary>
+    private void ApplyMoveModeVisuals()
+    {
+        if (_monitorPanel is null) return;
+        _plusBtn.SetActive(_moveMode);
+        bool showX = _moveMode && _cardOrder.Length > 1;
+        foreach (CardEntry e in _cards)
+        {
+            e.Panel.MoveMode = _moveMode;
+            e.Panel.Cursor = _moveMode ? Cursors.SizeAll : Cursors.Default;
+            if (e.CloseBtn != null) e.CloseBtn.Visible = showX;
+            // Shift the top-right glyph left by the width of the X button so the two never overlap.
+            e.Panel.GlyphRightInset = showX && e.CloseBtn != null ? e.CloseBtn.Width + 4 : 0;
+        }
     }
 
     /// <summary>
@@ -76,7 +95,7 @@ public sealed partial class MainForm
     /// </summary>
     public bool PreFilterMessage(ref Message m)
     {
-        if (!_moveMode) return false;
+        if (!_moveMode || _addMenuOpen) return false;
         switch (m.Msg)
         {
             case WM_LBUTTONDOWN:
@@ -143,10 +162,10 @@ public sealed partial class MainForm
     private CardPanel? CardAtScreenPoint(Point screenPt)
     {
         if (!_monitorPanel.Visible) return null;
-        foreach (CardPanel card in _cardById.Values)
+        foreach (CardEntry e in _cards)
         {
-            if (!card.Visible) continue;
-            if (card.RectangleToScreen(card.ClientRectangle).Contains(screenPt)) return card;
+            if (!e.Panel.Visible) continue;
+            if (e.Panel.RectangleToScreen(e.Panel.ClientRectangle).Contains(screenPt)) return e.Panel;
         }
         return null;
     }
@@ -191,6 +210,10 @@ public sealed partial class MainForm
         DragLog("CompleteDrag source=" + source + " target=" + target);
         if (target >= 0 && source >= 0 && source != target)
         {
+            // Swap BOTH the persisted order and the live panel list — they are index-aligned
+            // (_cards[i] pairs with _cardOrder[i]). Swapping only _cardOrder left the layout
+            // drawing each panel in its original slot, so the swap was invisible on screen.
+            (_cards[source], _cards[target]) = (_cards[target], _cards[source]);
             (_cardOrder[source], _cardOrder[target]) = (_cardOrder[target], _cardOrder[source]);
             Settings.SetCardOrder(_cardOrder); // validated; skips the disk write when unchanged
         }
@@ -209,13 +232,13 @@ public sealed partial class MainForm
 
     private void ClearDropHighlights()
     {
-        foreach (CardPanel card in _cardById.Values) card.DropTarget = false;
+        foreach (CardEntry e in _cards) e.Panel.DropTarget = false;
     }
 
     private void SetDropHighlight(int targetSlot)
     {
-        for (int i = 0; i < _slotRects.Length; i++)
-            _cardById[_cardOrder[i]].DropTarget = (i == targetSlot);
+        for (int i = 0; i < _slotRects.Count; i++)
+            _cards[i].Panel.DropTarget = (i == targetSlot);
     }
 
     /// <summary>Index of the slot whose centre is closest to the given panel-client point.
@@ -224,7 +247,7 @@ public sealed partial class MainForm
     {
         int best = -1;
         long bestDist = long.MaxValue;
-        for (int i = 0; i < _slotRects.Length; i++)
+        for (int i = 0; i < _slotRects.Count; i++)
         {
             Rectangle r = _slotRects[i];
             if (r.Width <= 0 || r.Height <= 0) continue;
@@ -238,8 +261,8 @@ public sealed partial class MainForm
 
     private int SlotOfCard(CardPanel card)
     {
-        for (int i = 0; i < _cardOrder.Length; i++)
-            if (ReferenceEquals(_cardById[_cardOrder[i]], card)) return i;
+        for (int i = 0; i < _cards.Count; i++)
+            if (ReferenceEquals(_cards[i].Panel, card)) return i;
         return -1;
     }
 

@@ -95,9 +95,10 @@ internal static class Settings
     /// <summary>Current card arrangement (a fresh copy the caller may mutate freely).</summary>
     public static string[] GetCardOrder() => (string[])_cardOrder.Clone();
 
-    /// <summary>Saves a new card arrangement. Validates it is a permutation of the four known
-    /// card ids and skips the disk write when the value is unchanged, so re-applying the same
-    /// order never touches the disk.</summary>
+    /// <summary>Saves a new card arrangement. Validates every id is a known card id
+    /// (duplicates are allowed on purpose — the user can add several cards of the same
+    /// type, e.g. two storage cards on different drives) and skips the disk write when
+    /// the value is unchanged, so re-applying the same order never touches the disk.</summary>
     public static void SetCardOrder(string[] order)
     {
         if (!IsValidCardOrder(order)) return;
@@ -106,14 +107,20 @@ internal static class Settings
         Save();
     }
 
-    /// <summary>True when <paramref name="order"/> contains each of the four known card ids exactly once.</summary>
+    /// <summary>True when <paramref name="order"/> is a valid card arrangement: every id is a
+    /// known card id and at least one card remains (users can remove cards with the in-card
+    /// X button while move mode is on). Duplicates are allowed on purpose: the user can add
+    /// several cards of the same type, e.g. two storage cards pointing at different drives.</summary>
     private static bool IsValidCardOrder(IEnumerable<string> order)
     {
         var expected = new HashSet<string>(DefaultCardOrder);
-        var seen = new HashSet<string>();
+        var count = 0;
         foreach (var id in order)
-            if (!expected.Contains(id) || !seen.Add(id)) return false;
-        return seen.Count == expected.Count;
+        {
+            if (!expected.Contains(id)) return false;
+            count++;
+        }
+        return count >= 1;
     }
 
     /// <summary>

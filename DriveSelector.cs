@@ -91,6 +91,7 @@ internal sealed class DriveSelector : CardPanel
         _writeDot.BringToFront();
 
         SizeChanged += (s, e) => Relayout();
+        GlyphInsetChanged += () => Relayout();
         Relayout();
     }
 
@@ -117,7 +118,7 @@ internal sealed class DriveSelector : CardPanel
         int ggw = CardScale.L(UiLayout.DriveGlyphW, s);
         int ggh = CardScale.L(UiLayout.GlyphSize, s);
         _glyph.Size = new Size(ggw, ggh);
-        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
+        _glyph.Location = new Point(w - ggw - pad - GlyphRightInset, CardScale.L(UiLayout.GlyphTop, s));
 
         // Bottom bar, sized exactly like the other cards so its height matches at every DPI
         // (previously it kept a fixed 12px anchor and looked thinner than the CPU/RAM/GPU bars).
