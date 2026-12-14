@@ -56,8 +56,11 @@ internal static class ScaledFonts
             _cache[key] = set;
             if (_cache.Count > 12)
             {
-                foreach (var old in _cache.Values)
-                    if (old != set) { old.Title.Dispose(); old.Big.Dispose(); old.Sub.Dispose(); }
+                // Evict WITHOUT disposing: live controls may still hold references to
+                // evicted fonts until their next layout pass, and disposing them mid-
+                // resize could throw ObjectDisposedException during paint. The cache
+                // stays bounded (<= 12 sets), so memory remains negligible and the
+                // GC/finalizers reclaim the evicted font handles.
                 _cache.Clear();
                 _cache[key] = set;
             }

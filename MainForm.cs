@@ -212,14 +212,21 @@ public sealed class MainForm : Form
 
         Interlocked.Exchange(ref _consecutiveFailures, 0);
         _computer = computer;
-        Invoke(() =>
+        // Guard: Start() can be re-invoked from a background retry task at the exact
+        // moment the form is closing; Invoke would then throw ObjectDisposedException
+        // on the thread pool. Same treatment the failure path above already uses.
+        try
         {
-            SetFooter();
-            _driveSelector.Populate(computer.Hardware);
-            _gpuSelector.Populate(computer.Hardware);
-            OnTick(this, EventArgs.Empty);
-            if (!_pollSuspended) _timer.Start();
-        });
+            Invoke(() =>
+            {
+                SetFooter();
+                _driveSelector.Populate(computer.Hardware);
+                _gpuSelector.Populate(computer.Hardware);
+                OnTick(this, EventArgs.Empty);
+                if (!_pollSuspended) _timer.Start();
+            });
+        }
+        catch { /* form is closing */ }
     }
 
     private void SetFooter()
@@ -560,7 +567,7 @@ public sealed class MainForm : Form
         // clip: core max (peak), core avg (mean of all cores), then volts/watts/amps.
         _cpuSub1.Text = s.CpuCoreMax > 0 ? $"core max   {TempStr(s.CpuCoreMax)}" : "core max   –";
         _cpuSub2.Text = s.CpuCoreAvg > 0 ? $"core avg   {TempStr(s.CpuCoreAvg)}" : "";
-        _cpuSub3.Text = Metrics(s.CpuVolt, s.CpuPower, s.CpuCurrent, s.CpuLoad);
+        _cpuSub3.Text = Metrics(s.CpuVolt, s.CpuPower, s.CpuCurrent);
         _cpuBar.Value = TempBarValue(s.CpuTemp, 100);
         _cpuRing.Value = (float)Math.Clamp(s.CpuLoad / 100.0, 0, 1);
 
@@ -602,7 +609,7 @@ public sealed class MainForm : Form
     // Builds a HWMonitor-style metric line (e.g. "0.92 V  ·  36 W  ·  39 A"),
     // omitting any unit whose sensor is not exposed by this driver.
     // Usage % is shown in the ring gauge, not here.
-    internal static string Metrics(double volt, double watts, double amps, double load)
+    internal static string Metrics(double volt, double watts, double amps)
     {
         List<string> parts = new();
         if (volt > 0) parts.Add($"{volt:0.00} V");
