@@ -15,7 +15,12 @@ internal class CardPanel : Panel
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Card;
+        // The WinForms background-erase pass fills the control with BackColor before OnPaint
+        // runs, and the rounded Region clip lets a 1px band of it survive OUTSIDE the drawn
+        // border at the card edges. Matching BackColor to the parent background makes that
+        // band indistinguishable from the window behind the cards, so the border line is
+        // the final visual containment with no breakout pixels.
+        BackColor = Theme.Bg;
     }
 
     private bool _moveMode;

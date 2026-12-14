@@ -298,8 +298,12 @@ internal static class Program
             // otherwise overwrite them with dashes. This is render-harness only.
             form.PreviewDemo();
             if (options) form.ShowOptionsTab();
+            // Render-harness only: guarantee the window is on top and settled so the
+            // screen capture can't grab a stale/occluded region.
+            form.TopMost = true;
+            form.Activate();
             Application.DoEvents();
-            System.Threading.Thread.Sleep(300);
+            System.Threading.Thread.Sleep(600);
             Application.DoEvents();
             var r = new System.Drawing.Rectangle(form.Left, form.Top, form.Width, form.Height);
             using var bmp = new System.Drawing.Bitmap(r.Width, r.Height);
