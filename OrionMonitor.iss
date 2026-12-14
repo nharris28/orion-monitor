@@ -3,7 +3,7 @@
 ; Installs to the per-user LocalAppData (no admin needed to install).
 
 #define MyAppName    "Orion Monitor"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Orion Watches"
 #define MyAppExeName "OrionMonitor.exe"
 #define MyAppSource  "D:\Orion Monitor"
