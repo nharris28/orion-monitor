@@ -8,6 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>OrionMonitor</AssemblyName>
+    <!-- Single source of truth for the app version. Per RELEASING.md, bump this
+         together with the .iss version and the git tag for EVERY GitHub release. -->
+    <Version>1.2.1</Version>
     <AssemblyTitle>Orion Monitor</AssemblyTitle>
     <Product>Orion Monitor</Product>
     <ApplicationIcon>orion.ico</ApplicationIcon>

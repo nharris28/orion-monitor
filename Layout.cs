@@ -139,9 +139,11 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         // would briefly overflow, auto-show scrollbars, and shrink the client area we are
         // fitting into -- a feedback loop that pushes the content down and clips the last row.
         // A 20px slack leaves a comfortable breathing margin below the last control; the clamp
-        // keeps the text legible even on very high-DPI displays.
+        // keeps the text legible even on very high-DPI displays. The floor must stay low enough
+        // that the content still fits inside the MINIMUM window size (680x600 -> ~548px panel)
+        // at 150% DPI, otherwise the last section clips at the default window size.
         int naturalH = Math.Max(1, LayoutOptions(panel, o, 1.0f));
-        float s = Math.Clamp((ph - 20) / (float)naturalH, 0.65f, 2.3f);
+        float s = Math.Clamp((ph - 20) / (float)naturalH, 0.55f, 2.3f);
         LayoutOptions(panel, o, s);
     }
 
@@ -164,7 +166,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         // Scale each custom control's internal text/box so it stays proportionate.
         o.UnitC.TextScale = o.UnitF.TextScale = o.UnitK.TextScale = s;
         o.Win10.TextScale = o.Win30.TextScale = o.Win60.TextScale = s;
-        o.Record.TextScale = o.Export.TextScale = o.Restore.TextScale = s;
+        o.Record.TextScale = o.Export.TextScale = o.Restore.TextScale = o.Update.TextScale = s;
         o.WinCustom.TextScale = s;
 
         int bh = L(52);
@@ -172,16 +174,16 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         int inW = L(64);                              // custom window input width
         int bw4 = (contentW - 3 * gap - inW) / 3;     // window buttons + the input
 
-        int y = L(24);
+        int y = L(16);
         o.Heading.Font = f.Heading;
         o.Heading.Location = new Point(ml, y);
-        y += f.Heading.Height + L(14);
+        y += f.Heading.Height + L(8);
 
         // ---- temperature unit ----
         y = OptSub(o.UnitSub, ml, y, f.Sub, L(6));
         int rowY = y + L(8);
         OptThree(o.UnitC, o.UnitF, o.UnitK, ml, rowY, bw3, bh, gap);
-        y = rowY + bh + L(28);
+        y = rowY + bh + L(16);
 
         // ---- storage graph window (3 buttons + custom input; hint on its own line) ----
         y = OptSub(o.WinSub, ml, y, f.Sub, L(6));
@@ -194,24 +196,31 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         y = rowY + bh + L(8);
         o.WinHint.Font = f.Hint;
         o.WinHint.Location = new Point(ml, y);
-        y += f.Hint.Height + L(20);
+        y += f.Hint.Height + L(12);
 
         // ---- diagnostics ----
         y = OptSub(o.LogSub, ml, y, f.Sub, L(6));
-        y = OptHint(o.LogHint, ml, y, f.Hint, L(4));
-        y += L(10);
+        y = OptHint(o.LogHint, ml, y, f.Hint, L(2));
+        y += L(6);
         o.Record.Bounds = new Rectangle(ml, y, bw3, bh);
-        y += bh + L(16);
-        y = OptHint(o.ExportHint, ml, y, f.Hint, L(4));
-        y += L(10);
+        y += bh + L(12);
+        y = OptHint(o.ExportHint, ml, y, f.Hint, L(2));
+        y += L(6);
         o.Export.Bounds = new Rectangle(ml, y, bw3, bh);
-        y += bh + L(28);
+        y += bh + L(16);
 
         // ---- defaults ----
         y = OptSub(o.DefaultsSub, ml, y, f.Sub, L(6));
-        y = OptHint(o.DefaultsHint, ml, y, f.Hint, L(4));
-        y += L(10);
+        y = OptHint(o.DefaultsHint, ml, y, f.Hint, L(2));
+        y += L(6);
         o.Restore.Bounds = new Rectangle(ml, y, bw3, bh);
+        y += bh + L(16);
+
+        // ---- updates ----
+        y = OptSub(o.UpdateSub, ml, y, f.Sub, L(6));
+        y = OptHint(o.UpdateHint, ml, y, f.Hint, L(2));
+        y += L(6);
+        o.Update.Bounds = new Rectangle(ml, y, bw3, bh);
         return y + bh;
     }
 
@@ -243,19 +252,21 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
 /// </summary>
 internal readonly struct OptionsRefs
 {
-    public readonly Label Heading, UnitSub, WinSub, WinHint, LogSub, LogHint, ExportHint, DefaultsSub, DefaultsHint;
-    public readonly SegButton UnitC, UnitF, UnitK, Win10, Win30, Win60, Record, Export, Restore;
+    public readonly Label Heading, UnitSub, WinSub, WinHint, LogSub, LogHint, ExportHint, DefaultsSub, DefaultsHint, UpdateSub, UpdateHint;
+    public readonly SegButton UnitC, UnitF, UnitK, Win10, Win30, Win60, Record, Export, Restore, Update;
     public readonly WindowInput WinCustom;
 
     public OptionsRefs(Label heading, Label unitSub, SegButton unitC, SegButton unitF, SegButton unitK,
         Label winSub, SegButton win10, SegButton win30, SegButton win60, WindowInput winCustom, Label winHint,
         Label logSub, Label logHint, SegButton record, Label exportHint, SegButton exportBtn,
-        Label defSub, Label defHint, SegButton restore)
+        Label defSub, Label defHint, SegButton restore,
+        Label updateSub, Label updateHint, SegButton update)
     {
         Heading = heading; UnitSub = unitSub; UnitC = unitC; UnitF = unitF; UnitK = unitK;
         WinSub = winSub; Win10 = win10; Win30 = win30; Win60 = win60; WinCustom = winCustom; WinHint = winHint;
         LogSub = logSub; LogHint = logHint; Record = record; ExportHint = exportHint; Export = exportBtn;
         DefaultsSub = defSub; DefaultsHint = defHint; Restore = restore;
+        UpdateSub = updateSub; UpdateHint = updateHint; Update = update;
     }
 }
 

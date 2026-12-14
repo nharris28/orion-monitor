@@ -102,6 +102,9 @@ public sealed partial class MainForm : Form, IMessageFilter
     private SegButton _recordBtn = null!, _exportBtn = null!;
     private Label _defaultsSub = null!, _defaultsHint = null!;
     private SegButton _restoreBtn = null!;
+    private Label _updateSub = null!, _updateHint = null!;
+    private SegButton _updateBtn = null!;
+    private bool _checkingUpdates;
     private bool _showMonitor = true;
     private Snapshot _lastSnap;
     private bool _hasSnap;
@@ -818,7 +821,8 @@ public sealed partial class MainForm : Form, IMessageFilter
             _optHeading, _optSub, _unitC, _unitF, _unitK,
             _winSub, _win10, _win30, _win60, _winCustomInput, _winCustomHint,
             _logSub, _logHint, _recordBtn, _exportHint, _exportBtn,
-            _defaultsSub, _defaultsHint, _restoreBtn));
+            _defaultsSub, _defaultsHint, _restoreBtn,
+            _updateSub, _updateHint, _updateBtn));
     }
 
     // ---------------- monitor / options tabs ----------------
@@ -885,9 +889,37 @@ public sealed partial class MainForm : Form, IMessageFilter
         _optionsPanel.Controls.Add(_defaultsHint);
         _optionsPanel.Controls.Add(_restoreBtn);
 
+        _updateSub = new Label { Text = "Updates", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
+        _updateHint = new Label { Text = "Checks GitHub for the latest released version.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
+        _updateBtn = new SegButton("Check for Updates", CheckForUpdates);
+        _optionsPanel.Controls.Add(_updateSub);
+        _optionsPanel.Controls.Add(_updateHint);
+        _optionsPanel.Controls.Add(_updateBtn);
+
         UpdateUnitSelection();
         // Reflect the persisted graph window; SetIoWindow skips the disk write if unchanged.
         SetIoWindow(Settings.GetIoWindow());
+    }
+
+    /// <summary>
+    /// "Check for updates": asks GitHub whether the latest release tag is newer than the
+    /// running app and shows the result on the hint line. The await resumes on the UI
+    /// thread (WinForms sync context), so no Invoke is needed; a guard flag ignores
+    /// repeated clicks while a check is in flight.
+    /// </summary>
+    private async void CheckForUpdates()
+    {
+        if (_checkingUpdates) return;
+        _checkingUpdates = true;
+        _updateHint.Text = $"Checking GitHub for updates (running v{UpdateChecker.CurrentVersion()})\u2026";
+        try
+        {
+            _updateHint.Text = await UpdateChecker.CheckAsync();
+        }
+        finally
+        {
+            _checkingUpdates = false;
+        }
     }
 
     private void ToggleRecordLog()
