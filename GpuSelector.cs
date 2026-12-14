@@ -41,7 +41,8 @@ internal sealed class GpuSelector : CardPanel
     public GpuSelector()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        BackColor = Theme.Card;
+        // BackColor stays Theme.Bg (set by the CardPanel base) so the background-erase pass
+        // can't leave a band of it outside the border at the rounded corners.
         Size = new Size(360, 210);
 
         _picker = new TitleDropdown { Location = new Point(UiLayout.Padding, UiLayout.TitleTop), Width = 200, Height = 20 };

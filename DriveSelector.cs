@@ -44,7 +44,8 @@ internal sealed class DriveSelector : CardPanel
     public DriveSelector()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        BackColor = Theme.Card;
+        // BackColor stays Theme.Bg (set by the CardPanel base) so the background-erase pass
+        // can't leave a band of it outside the border at the rounded corners.
         Size = new Size(360, 210); // build at the standard card size so the bar's anchor math matches the other cards
 
         _picker = new TitleDropdown { Location = new Point(UiLayout.Padding, UiLayout.TitleTop), Width = 200, Height = 20 };
