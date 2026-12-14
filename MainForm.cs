@@ -92,17 +92,20 @@ public sealed partial class MainForm : Form, IMessageFilter
     private Label _tabMonitor = null!, _tabOptions = null!;
     private Panel _tabIndicator = null!;
     private Panel _monitorPanel = null!, _optionsPanel = null!;
-    private Label _optHeading = null!, _optSub = null!;
+    // Options tab: four grouped cards in a 2x2 grid (Temperature / Storage Graph /
+    // Diagnostics / App). The cards own their titles; the fields below are the controls
+    // inside them plus the hint lines that double as status text (e.g. _updateHint).
+    private OptionCard[] _optionCards = null!;
+    private Label _tempHint = null!, _storageHint = null!;
     private SegButton _unitC = null!, _unitF = null!, _unitK = null!;
-    private Label _winSub = null!;
     private SegButton _win10 = null!, _win30 = null!, _win60 = null!;
     private WindowInput _winCustomInput = null!;
     private Label _winCustomHint = null!;
-    private Label _logSub = null!, _logHint = null!, _exportHint = null!;
+    private Label _logHint = null!, _exportHint = null!;
     private SegButton _recordBtn = null!, _exportBtn = null!;
-    private Label _defaultsSub = null!, _defaultsHint = null!;
+    private Label _defaultsHint = null!;
     private SegButton _restoreBtn = null!;
-    private Label _updateSub = null!, _updateHint = null!;
+    private Label _updateHint = null!;
     private SegButton _updateBtn = null!;
     private bool _checkingUpdates;
     private bool _showMonitor = true;
@@ -699,7 +702,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         _driveSelector.RenameRequested += () => RenameDevice(_driveSelector.Picker, _driveSelector.SelectedRealName, "storage", _driveSelector.SelectedDisplayName(), _driveSelector.RefreshTemps);
 
         // Options panel. AutoScroll is deliberately OFF: the content is measured and scaled to
-        // fit the panel on every resize (see UiLayout.ScaleOptions), so it never needs to scroll.
+        // fit the panel on every resize (see UiLayout.ScaleOptionsCards), so it never needs to scroll.
         // Leaving AutoScroll on lets the s=1 measurement pass briefly overflow, auto-show
         // scrollbars, and shrink the client area we fit into -- a feedback loop that pushes the
         // content down and clips the last row (e.g. the Restore Defaults button).
@@ -814,15 +817,10 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private void LayoutOptionsPanel()
     {
-        if (_optionsPanel is null) return;
+        if (_optionCards is null) return;
         // Everything on the Options tab scales with the panel's current size and is
-        // guaranteed to fit (no clipping) at any window size. See UiLayout.ScaleOptions.
-        UiLayout.ScaleOptions(_optionsPanel, new OptionsRefs(
-            _optHeading, _optSub, _unitC, _unitF, _unitK,
-            _winSub, _win10, _win30, _win60, _winCustomInput, _winCustomHint,
-            _logSub, _logHint, _recordBtn, _exportHint, _exportBtn,
-            _defaultsSub, _defaultsHint, _restoreBtn,
-            _updateSub, _updateHint, _updateBtn));
+        // guaranteed to fit (no clipping) at any window size. See UiLayout.ScaleOptionsCards.
+        UiLayout.ScaleOptionsCards(_optionsPanel, _optionCards);
     }
 
     // ---------------- monitor / options tabs ----------------
@@ -842,64 +840,74 @@ public sealed partial class MainForm : Form, IMessageFilter
         return t;
     }
 
+    /// <summary>
+    /// Builds the Options tab as four grouped cards in a 2x2 grid, mirroring the Monitor
+    /// tab's card aesthetic. Each card paints its own title; the rows inside it are laid
+    /// out by UiLayout.ScaleOptionsCards on every resize.
+    /// </summary>
     private void BuildOptionsPanel()
     {
-        _optHeading = new Label { Text = "Options", AutoSize = true, Font = new Font("Segoe UI", 18f, FontStyle.Bold), ForeColor = Hi, BackColor = Bg };
-        _optSub = new Label { Text = "Temperature unit", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _optionsPanel.Controls.Add(_optHeading);
-        _optionsPanel.Controls.Add(_optSub);
+        // ---- Temperature ----
+        var cardTemp = new OptionCard { Title = "Temperature" };
+        _tempHint = MakeHint("Display unit for all temperature readings.");
+        _unitC = new SegButton("Celsius", () => SetTempUnit(TempUnit.C)) { Surface = Card };
+        _unitF = new SegButton("Fahrenheit", () => SetTempUnit(TempUnit.F)) { Surface = Card };
+        _unitK = new SegButton("Kelvin", () => SetTempUnit(TempUnit.K)) { Surface = Card };
+        cardTemp.AddRow(_tempHint);
+        cardTemp.AddRow(_unitC, _unitF, _unitK);
 
-        _unitC = new SegButton("Celsius", () => SetTempUnit(TempUnit.C));
-        _unitF = new SegButton("Fahrenheit", () => SetTempUnit(TempUnit.F));
-        _unitK = new SegButton("Kelvin", () => SetTempUnit(TempUnit.K));
-        _optionsPanel.Controls.Add(_unitC);
-        _optionsPanel.Controls.Add(_unitF);
-        _optionsPanel.Controls.Add(_unitK);
-
-        _winSub = new Label { Text = "Storage graph window", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _win10 = new SegButton("10s", () => SetIoWindow(10));
-        _win30 = new SegButton("30s", () => SetIoWindow(30));
-        _win60 = new SegButton("60s", () => SetIoWindow(60));
-        _winCustomInput = new WindowInput { Min = 5, Max = 300 };
+        // ---- Storage Graph ----
+        var cardStorage = new OptionCard { Title = "Storage Graph" };
+        _storageHint = MakeHint("Time window shown on the drive's graph.");
+        _win10 = new SegButton("10s", () => SetIoWindow(10)) { Surface = Card };
+        _win30 = new SegButton("30s", () => SetIoWindow(30)) { Surface = Card };
+        _win60 = new SegButton("60s", () => SetIoWindow(60)) { Surface = Card };
+        _winCustomInput = new WindowInput { Min = 5, Max = 300, Surface = Card };
         _winCustomInput.Committed += v => SetIoWindow(v);
-        _winCustomHint = new Label { Text = "Max 300s", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
-        _optionsPanel.Controls.Add(_winSub);
-        _optionsPanel.Controls.Add(_win10);
-        _optionsPanel.Controls.Add(_win30);
-        _optionsPanel.Controls.Add(_win60);
-        _optionsPanel.Controls.Add(_winCustomInput);
-        _optionsPanel.Controls.Add(_winCustomHint);
+        _winCustomHint = MakeHint("Custom: 5\u2013300 s.");
+        cardStorage.AddRow(_storageHint);
+        cardStorage.AddRow(_win10, _win30, _win60, _winCustomInput);
+        cardStorage.AddRow(_winCustomHint);
 
-        _logSub = new Label { Text = "Diagnostics", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _logHint = new Label { Text = "Off by default. Writes a small rotating log when on.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
-        _recordBtn = new SegButton("Record Log", ToggleRecordLog);
-        _optionsPanel.Controls.Add(_logSub);
-        _optionsPanel.Controls.Add(_logHint);
-        _optionsPanel.Controls.Add(_recordBtn);
+        // ---- Diagnostics ----
+        var cardDiag = new OptionCard { Title = "Diagnostics" };
+        _logHint = MakeHint("Off by default; writes a small rotating log when on.");
+        _recordBtn = new SegButton("Record Log", ToggleRecordLog) { Surface = Card };
+        _exportHint = MakeHint("Saves every sensor reading to a shareable text file.");
+        _exportBtn = new SegButton("Export Sensor Report", ExportSensorReport) { Surface = Card };
+        cardDiag.AddRow(_logHint);
+        cardDiag.AddRow(_recordBtn);
+        cardDiag.AddRow(_exportHint);
+        cardDiag.AddRow(_exportBtn);
 
-        _exportHint = new Label { Text = "Saves every sensor reading to a text file you can share.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
-        _exportBtn = new SegButton("Export Sensor Report", ExportSensorReport);
-        _optionsPanel.Controls.Add(_exportHint);
-        _optionsPanel.Controls.Add(_exportBtn);
+        // ---- App ----
+        var cardApp = new OptionCard { Title = "App" };
+        _defaultsHint = MakeHint("Resets custom names, units, and the graph window.");
+        _restoreBtn = new SegButton("Restore Defaults", RestoreDefaults) { Surface = Card };
+        _updateHint = MakeHint("Checks GitHub for the latest released version.");
+        _updateBtn = new SegButton("Check for Updates", CheckForUpdates) { Surface = Card };
+        cardApp.AddRow(_defaultsHint);
+        cardApp.AddRow(_restoreBtn);
+        cardApp.AddRow(_updateHint);
+        cardApp.AddRow(_updateBtn);
 
-        _defaultsSub = new Label { Text = "Defaults", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _defaultsHint = new Label { Text = "Resets custom names, temperature unit, and graph window.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
-        _restoreBtn = new SegButton("Restore Defaults", RestoreDefaults);
-        _optionsPanel.Controls.Add(_defaultsSub);
-        _optionsPanel.Controls.Add(_defaultsHint);
-        _optionsPanel.Controls.Add(_restoreBtn);
-
-        _updateSub = new Label { Text = "Updates", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
-        _updateHint = new Label { Text = "Checks GitHub for the latest released version.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
-        _updateBtn = new SegButton("Check for Updates", CheckForUpdates);
-        _optionsPanel.Controls.Add(_updateSub);
-        _optionsPanel.Controls.Add(_updateHint);
-        _optionsPanel.Controls.Add(_updateBtn);
+        _optionCards = new[] { cardTemp, cardStorage, cardDiag, cardApp };
+        foreach (var card in _optionCards) _optionsPanel.Controls.Add(card);
 
         UpdateUnitSelection();
         // Reflect the persisted graph window; SetIoWindow skips the disk write if unchanged.
         SetIoWindow(Settings.GetIoWindow());
     }
+
+    /// <summary>Small dim hint line used inside the option cards (single line, card-coloured).</summary>
+    private static Label MakeHint(string text) => new()
+    {
+        Text = text,
+        AutoSize = false,
+        Font = new Font("Segoe UI", 8.5f),
+        ForeColor = Lo,
+        BackColor = Card
+    };
 
     /// <summary>
     /// "Check for updates": asks GitHub whether the latest release tag is newer than the

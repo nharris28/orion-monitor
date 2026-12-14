@@ -123,150 +123,108 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int BtnH   = 52;    // button height
     internal const int BtnGap = 14;    // gap between buttons
 
-    // ---- options panel: dynamic scaling ----
-    // The Options panel spans the window below the header. Its contents are measured at
-    // the reference scale on the current display, then the whole tab is shrunk to fit the
-    // available height, so resizing fills the panel with no clipping at any window size or
-    // display DPI (fonts and spacing both scale linearly with s, so the fit is exact).
-    internal static void ScaleOptions(Panel panel, OptionsRefs o)
-    {
-        int ph = panel.ClientSize.Height;
-        if (panel.ClientSize.Width <= 0 || ph <= 0) return;
+    // ---- options panel: grouped 2x2 card layout ----
+    // The Options tab holds four grouped cards (OptionCard) arranged in a 2x2 grid:
+    //   0 Temperature | 1 Storage Graph
+    //   2 Diagnostics | 3 App
+    // Each card fills its grid cell and lays out its own rows at a scale chosen to fit
+    // that cell, so the tab always fills the window with no clipping at any size or DPI.
+    // The panel has AutoScroll OFF on purpose (see MainForm): the content is measured
+    // and scaled to fit on every resize, so scrollbars are never needed.
+    internal const int OptContentTop = 40;  // first content row Y inside a group card (below the title)
+    internal const int OptRowGap     = 12; // vertical gap between rows (design space)
+    internal const int OptBtnH       = 44; // button row height (design space)
+    internal const int OptInputW     = 64; // custom value input width (design space)
 
-        // Measure the natural content height at s = 1, then fit it to the panel height.
-        // The panel has AutoScroll OFF (this content is designed to scale-to-fit, so it never
-        // needs to scroll). That is important: if AutoScroll were on, the s=1 measurement pass
-        // would briefly overflow, auto-show scrollbars, and shrink the client area we are
-        // fitting into -- a feedback loop that pushes the content down and clips the last row.
-        // A 20px slack leaves a comfortable breathing margin below the last control; the clamp
-        // keeps the text legible even on very high-DPI displays. The floor must stay low enough
-        // that the content still fits inside the MINIMUM window size (680x600 -> ~548px panel)
-        // at 150% DPI, otherwise the last section clips at the default window size.
-        int naturalH = Math.Max(1, LayoutOptions(panel, o, 1.0f));
-        float s = Math.Clamp((ph - 20) / (float)naturalH, 0.55f, 2.3f);
-        LayoutOptions(panel, o, s);
+    /// <summary>
+    /// Positions the group cards in a 2x2 grid filling the panel and lays out each card's
+    /// interior. Card cells share the panel's Margin/Gap, mirroring the Monitor tab grid.
+    /// </summary>
+    internal static void ScaleOptionsCards(Panel panel, OptionCard[] cards)
+    {
+        if (panel is null || cards is null) return;
+        int pw = panel.ClientSize.Width, ph = panel.ClientSize.Height;
+        if (pw <= 0 || ph <= 0) return;
+        int m = Margin, g = Gap;
+        int cw = (pw - 2 * m - g) / 2;
+        int ch = (ph - 2 * m - g) / 2;
+        if (cw < 120 || ch < 90) return; // window smaller than the minimum; keep the last good layout
+        for (int i = 0; i < cards.Length; i++)
+        {
+            cards[i].Bounds = new Rectangle(m + (i % 2) * (cw + g), m + (i / 2) * (ch + g), cw, ch);
+            LayoutOptionCard(cards[i]);
+        }
     }
 
     /// <summary>
-    /// Positions every Options control at scale <paramref name="s"/> and returns the
-    /// content's bottom edge (used by <see cref="ScaleOptions"/> to compute a scale that fits).
-    /// Button widths are derived from the panel width, so the content never overflows
-    /// horizontally; the tab scales as a unit so text stays proportionate with no dead spots.
+    /// Lays out one group card's rows inside it at the scale that fits the cell.
+    /// Hint-only rows stack single-line text; button rows share the row's width evenly
+    /// (any <see cref="WindowInput"/> in the row gets its own fixed width).
     /// </summary>
-    private static int LayoutOptions(Panel panel, OptionsRefs o, float s)
+    private static void LayoutOptionCard(OptionCard card)
     {
-        int pw = panel.ClientSize.Width;
-        int L(float v) => CardScale.L(v, s);   // scale a design-space length
+        int cw = card.ClientSize.Width, ch = card.ClientSize.Height;
+        if (cw <= 0 || ch <= 0) return;
+        var f1 = OptionsFonts.Get(1f);
+        var rows = card.Rows;
 
-        int ml = L(36);
-        int gap = L(14);
-        int contentW = Math.Max(120, pw - ml * 2);
+        // Measure the natural content height in design space (s = 1), then fit it to the
+        // cell. Fonts and spacing both scale linearly with s, so the fit is exact; the
+        // clamp keeps text legible even at extreme sizes.
+        int naturalH = OptContentTop;
+        foreach (var row in rows)
+            naturalH += (IsHintRow(row) ? f1.Hint.Height : OptBtnH) + OptRowGap;
+        float s = Math.Clamp((ch - 24) / (float)Math.Max(1, naturalH), 0.55f, 2.3f);
+
         var f = OptionsFonts.Get(s);
+        int L(float v) => CardScale.L(v, s);
+        int pad = L(Padding);
+        int contentW = Math.Max(60, cw - pad * 2);
+        int hintH = f.Hint.Height;
+        int rowGap = L(OptRowGap);
+        int hGap = L(14);
+        int inW = L(OptInputW);
+        int y = L(OptContentTop);
 
-        // Scale each custom control's internal text/box so it stays proportionate.
-        o.UnitC.TextScale = o.UnitF.TextScale = o.UnitK.TextScale = s;
-        o.Win10.TextScale = o.Win30.TextScale = o.Win60.TextScale = s;
-        o.Record.TextScale = o.Export.TextScale = o.Restore.TextScale = o.Update.TextScale = s;
-        o.WinCustom.TextScale = s;
-
-        int bh = L(52);
-        int bw3 = (contentW - 2 * gap) / 3;           // three-across (unit) buttons
-        int inW = L(64);                              // custom window input width
-        int bw4 = (contentW - 3 * gap - inW) / 3;     // window buttons + the input
-
-        int y = L(16);
-        o.Heading.Font = f.Heading;
-        o.Heading.Location = new Point(ml, y);
-        y += f.Heading.Height + L(8);
-
-        // ---- temperature unit ----
-        y = OptSub(o.UnitSub, ml, y, f.Sub, L(6));
-        int rowY = y + L(8);
-        OptThree(o.UnitC, o.UnitF, o.UnitK, ml, rowY, bw3, bh, gap);
-        y = rowY + bh + L(16);
-
-        // ---- storage graph window (3 buttons + custom input; hint on its own line) ----
-        y = OptSub(o.WinSub, ml, y, f.Sub, L(6));
-        rowY = y + L(8);
-        int x = ml;
-        o.Win10.Bounds = new Rectangle(x, rowY, bw4, bh); x += bw4 + gap;
-        o.Win30.Bounds = new Rectangle(x, rowY, bw4, bh); x += bw4 + gap;
-        o.Win60.Bounds = new Rectangle(x, rowY, bw4, bh); x += bw4 + gap;
-        o.WinCustom.Bounds = new Rectangle(x, rowY, inW, bh);
-        y = rowY + bh + L(8);
-        o.WinHint.Font = f.Hint;
-        o.WinHint.Location = new Point(ml, y);
-        y += f.Hint.Height + L(12);
-
-        // ---- diagnostics ----
-        y = OptSub(o.LogSub, ml, y, f.Sub, L(6));
-        y = OptHint(o.LogHint, ml, y, f.Hint, L(2));
-        y += L(6);
-        o.Record.Bounds = new Rectangle(ml, y, bw3, bh);
-        y += bh + L(12);
-        y = OptHint(o.ExportHint, ml, y, f.Hint, L(2));
-        y += L(6);
-        o.Export.Bounds = new Rectangle(ml, y, bw3, bh);
-        y += bh + L(16);
-
-        // ---- defaults ----
-        y = OptSub(o.DefaultsSub, ml, y, f.Sub, L(6));
-        y = OptHint(o.DefaultsHint, ml, y, f.Hint, L(2));
-        y += L(6);
-        o.Restore.Bounds = new Rectangle(ml, y, bw3, bh);
-        y += bh + L(16);
-
-        // ---- updates ----
-        y = OptSub(o.UpdateSub, ml, y, f.Sub, L(6));
-        y = OptHint(o.UpdateHint, ml, y, f.Hint, L(2));
-        y += L(6);
-        o.Update.Bounds = new Rectangle(ml, y, bw3, bh);
-        return y + bh;
+        foreach (var row in rows)
+        {
+            if (IsHintRow(row))
+            {
+                foreach (var c in row)
+                {
+                    var lb = (Label)c;
+                    // Fit the hint's font so the text always fits the card width —
+                    // a single-line label would otherwise clip mid-word at narrow sizes.
+                    lb.Font = OptionsFonts.FitFont(lb.Text, f.Hint.SizeInPoints, contentW - 2, bold: false);
+                    lb.Bounds = new Rectangle(pad, y, contentW, hintH);
+                }
+                y += hintH + rowGap;
+            }
+            else
+            {
+                int bh = L(OptBtnH);
+                int nInputs = 0, nButtons = 0;
+                foreach (var c in row) { if (c is WindowInput) nInputs++; else nButtons++; }
+                int bw = nButtons > 0 ? Math.Max(40, (contentW - inW * nInputs - hGap * (row.Length - 1)) / nButtons) : 0;
+                int x = pad;
+                foreach (var c in row)
+                {
+                    if (c is SegButton sb) sb.TextScale = s;
+                    else if (c is WindowInput wi) wi.TextScale = s;
+                    int w = c is WindowInput ? inW : bw;
+                    c.Bounds = new Rectangle(x, y, w, bh);
+                    x += w + hGap;
+                }
+                y += bh + rowGap;
+            }
+        }
+        card.TextScale = s;
     }
 
-    private static int OptSub(Label sub, int x, int y, Font font, int adv)
+    private static bool IsHintRow(Control[] row)
     {
-        sub.Font = font;
-        sub.Location = new Point(x, y);
-        return y + font.Height + adv;
-    }
-
-    private static int OptHint(Label hint, int x, int y, Font font, int adv)
-    {
-        hint.Font = font;
-        hint.Location = new Point(x, y);
-        return y + font.Height + adv;
-    }
-
-    private static void OptThree(SegButton a, SegButton b, SegButton c, int x, int y, int bw, int bh, int gap)
-    {
-        a.Bounds = new Rectangle(x, y, bw, bh);
-        b.Bounds = new Rectangle(x + bw + gap, y, bw, bh);
-        c.Bounds = new Rectangle(x + 2 * (bw + gap), y, bw, bh);
-    }
-}
-
-/// <summary>
-/// Bundles every control on the Options tab so <see cref="UiLayout.ScaleOptions"/> can
-/// position them in one place without a 17-argument call.
-/// </summary>
-internal readonly struct OptionsRefs
-{
-    public readonly Label Heading, UnitSub, WinSub, WinHint, LogSub, LogHint, ExportHint, DefaultsSub, DefaultsHint, UpdateSub, UpdateHint;
-    public readonly SegButton UnitC, UnitF, UnitK, Win10, Win30, Win60, Record, Export, Restore, Update;
-    public readonly WindowInput WinCustom;
-
-    public OptionsRefs(Label heading, Label unitSub, SegButton unitC, SegButton unitF, SegButton unitK,
-        Label winSub, SegButton win10, SegButton win30, SegButton win60, WindowInput winCustom, Label winHint,
-        Label logSub, Label logHint, SegButton record, Label exportHint, SegButton exportBtn,
-        Label defSub, Label defHint, SegButton restore,
-        Label updateSub, Label updateHint, SegButton update)
-    {
-        Heading = heading; UnitSub = unitSub; UnitC = unitC; UnitF = unitF; UnitK = unitK;
-        WinSub = winSub; Win10 = win10; Win30 = win30; Win60 = win60; WinCustom = winCustom; WinHint = winHint;
-        LogSub = logSub; LogHint = logHint; Record = record; ExportHint = exportHint; Export = exportBtn;
-        DefaultsSub = defSub; DefaultsHint = defHint; Restore = restore;
-        UpdateSub = updateSub; UpdateHint = updateHint; Update = update;
+        foreach (var c in row) if (c is not Label) return false;
+        return true;
     }
 }
 
@@ -279,12 +237,49 @@ internal static class OptionsFonts
 {
     internal sealed class Set
     {
-        public Font Heading { get; init; } = null!;
-        public Font Sub { get; init; } = null!;
         public Font Hint { get; init; } = null!;
     }
 
     private static readonly Dictionary<float, Set> _cache = new();
+
+    // Fonts keyed by exact point size (for width-fitted text). Bounded like the scale cache.
+    private static readonly Dictionary<float, Font> _fontByPt = new();
+    private static readonly Dictionary<float, Font> _boldByPt = new();
+
+    private static Font GetFont(float pt, bool bold)
+    {
+        var cache = bold ? _boldByPt : _fontByPt;
+        float key = (float)Math.Round(pt, 2);
+        if (!cache.TryGetValue(key, out var f))
+        {
+            f = bold ? new Font("Segoe UI", key, FontStyle.Bold) : new Font("Segoe UI", key);
+            cache[key] = f;
+            if (cache.Count > 24)
+            {
+                // Evict WITHOUT disposing: live controls may still reference evicted fonts
+                // until their next layout pass. The cache stays bounded, so handles are
+                // reclaimed by the GC/finalizers without risking ObjectDisposedException.
+                cache.Clear();
+                cache[key] = f;
+            }
+        }
+        return f;
+    }
+
+    /// <summary>
+    /// Returns a cached Segoe UI font whose rendered width fits <paramref name="maxWidth"/> px.
+    /// Starts at <paramref name="basePt"/> and steps down 0.25 pt at a time, never below
+    /// 6 pt (legibility floor). This keeps option text (hints and buttons) fully visible
+    /// at every window width instead of clipping mid-word.
+    /// </summary>
+    internal static Font FitFont(string text, float basePt, int maxWidth, bool bold)
+    {
+        if (maxWidth <= 0 || string.IsNullOrEmpty(text)) return GetFont(basePt, bold);
+        float pt = basePt;
+        while (pt > 6f && TextRenderer.MeasureText(text, GetFont(pt, bold)).Width > maxWidth)
+            pt -= 0.25f;
+        return GetFont(Math.Max(6f, pt), bold);
+    }
 
     internal static Set Get(float s)
     {
@@ -293,8 +288,6 @@ internal static class OptionsFonts
         {
             set = new Set
             {
-                Heading = new Font("Segoe UI", 18f * key, FontStyle.Bold),
-                Sub = new Font("Segoe UI", 9.5f * key),
                 Hint = new Font("Segoe UI", 8.5f * key)
             };
             _cache[key] = set;

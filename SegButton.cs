@@ -23,6 +23,12 @@ internal sealed class SegButton : Panel
     private float _scale = 1f;
 
     /// <summary>
+    /// Colour painted behind the pill so the button blends into whatever surface it sits
+    /// on (window background by default, card background when grouped inside an OptionCard).
+    /// </summary>
+    public Color Surface { get; set; } = Theme.Bg;
+
+    /// <summary>
     /// Multiplier applied to the label text size so the button scales with the window
     /// (set from the options panel layout on every resize). Defaults to 1. Changing it
     /// invalidates the button so the label repaints at the new size even if its bounds
@@ -60,10 +66,10 @@ internal sealed class SegButton : Panel
 
         // We own the background (AllPaintingInWmPaint), so paint the form colour first;
         // this is what shows through the rounded corners.
-        using (var bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, ClientRectangle);
+        using (var bg = new SolidBrush(Surface)) g.FillRectangle(bg, ClientRectangle);
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fill = _selected ? Color.FromArgb(0x24, 0x24, 0x24) : (_hover ? Color.FromArgb(0x1E, 0x1E, 0x1E) : Theme.Bg);
+        Color fill = _selected ? Color.FromArgb(0x24, 0x24, 0x24) : (_hover ? Color.FromArgb(0x1E, 0x1E, 0x1E) : Surface);
         Color pen  = _selected ? Theme.Lo : Theme.Line;
         using (var path = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 8f))
         {
@@ -77,7 +83,10 @@ internal sealed class SegButton : Panel
         // The font scales with the button so text stays proportionate when the window resizes.
         Color fg = _selected ? Theme.Hi : Theme.Md;
         float pt = 9.5f * (TextScale > 0.2f ? TextScale : 1f);
-        using var font = new Font("Segoe UI", pt, _selected ? FontStyle.Bold : FontStyle.Regular);
+        // Width-fit the label: at narrow window sizes the segmented buttons share the row
+        // and shrink, so a fixed font would clip the text. FitFont shrinks it just enough
+        // to always fit (fonts are cached, so no per-paint allocation).
+        var font = OptionsFonts.FitFont(_text, pt, Width - 10, bold: _selected);
         TextRenderer.DrawText(g, _text, font, new Rectangle(0, 0, Width, Height), fg,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     }

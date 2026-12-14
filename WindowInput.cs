@@ -18,6 +18,25 @@ internal sealed class WindowInput : Panel
     private Font? _boxFont;
     private float _scale = 1f;
 
+    private Color _surface = Theme.Bg;
+
+    /// <summary>
+    /// Colour painted behind the pill and used for the inner text box, so the control
+    /// blends into whatever surface it sits on (window background by default, card
+    /// background when grouped inside an OptionCard).
+    /// </summary>
+    public Color Surface
+    {
+        get => _surface;
+        set
+        {
+            if (_surface == value) return;
+            _surface = value;
+            if (_box != null) _box.BackColor = value;
+            Invalidate();
+        }
+    }
+
     public int Min { get; set; } = 5;
     public int Max { get; set; } = 300;
 
@@ -141,7 +160,7 @@ internal sealed class WindowInput : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var path = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 8f))
         {
-            using (var b = new SolidBrush(Theme.Bg)) g.FillPath(b, path);
+            using (var b = new SolidBrush(_surface)) g.FillPath(b, path);
             using (var p = new Pen(_focused ? Theme.Lo : Theme.Line)) g.DrawPath(p, path);
         }
     }
