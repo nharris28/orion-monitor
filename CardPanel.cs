@@ -58,19 +58,18 @@ internal class CardPanel : Panel
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var path = RoundedRect(ClientRectangle, UiLayout.CardRadius);
+        // ONE path defines both the fill and the boundary, so the border is the final
+        // visual containment: nothing is painted outside the stroke, and the card fill
+        // can never bleed past the boundary line (the old code filled the full control
+        // rectangle, leaving dark-grey pixels outside the inset border arc at the corners).
+        var bounds = ClientRectangle;
+        bounds.Inflate(-1, -1);
+        using var path = RoundedRect(bounds, UiLayout.CardRadius);
         using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
-        // Draw the border 0.5px inside so it is fully within the fill and not clipped.
         // In move mode the border brightens to show the card is draggable; the current
         // drop target of an in-flight drag gets the brightest border.
         Color border = _dropTarget ? Theme.Hi : (_moveMode ? Theme.Md : Theme.Line);
-        using (var p = new Pen(border, 1f))
-        {
-            var inner = ClientRectangle;
-            inner.Inflate(-1, -1);
-            using var bp = RoundedRect(inner, UiLayout.CardRadius);
-            g.DrawPath(p, bp);
-        }
+        using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
     }
 
     internal static GraphicsPath RoundedRect(Rectangle bounds, float radius)
