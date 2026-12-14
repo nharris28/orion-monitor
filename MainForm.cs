@@ -9,7 +9,7 @@ using LibreHardwareMonitor.Hardware;
 
 namespace HwMonitor;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form, IMessageFilter
 {
     // ---- palette (aliases to the shared Theme so moved-out controls share one source) ----
     private static readonly Color Bg = Theme.Bg;
@@ -72,8 +72,8 @@ public sealed class MainForm : Form
     private Panel _headerLine = null!;
 
     // cards
-    private Panel _cpuCard = null!;
-    private Panel _ramCard = null!;
+    private CardPanel _cpuCard = null!;
+    private CardPanel _ramCard = null!;
     private Label _cpuBig = null!, _cpuSub1 = null!, _cpuSub2 = null!, _cpuSub3 = null!;
     private Label _ramBig = null!, _ramSub1 = null!, _ramSub2 = null!, _ramSub3 = null!;
     private LoadBar _cpuBar = null!, _ramBar = null!;
@@ -116,6 +116,7 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Settings.Load();
+        _cardOrder = Settings.GetCardOrder(); // validated permutation of the four card ids
         Text = "Orion Monitor";
         BackColor = Bg;
         ForeColor = Hi;
@@ -670,6 +671,23 @@ public sealed class MainForm : Form
         _monitorPanel.Controls.Add(_driveSelector = new DriveSelector());
         _monitorPanel.Controls.Add(_footerLine = new Panel { BackColor = Line, Height = 1 });
         _monitorPanel.Controls.Add(_footerLeft = new Label { Text = "", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg });
+        // Lock icon button (footer, bottom-right): closed padlock = cards locked, open
+        // padlock = move mode on. Toggling lets the user drag any card onto another slot;
+        // the two cards swap places and the order is remembered.
+        _lockBtn = new LockButton(ToggleMoveMode);
+        _monitorPanel.Controls.Add(_lockBtn);
+
+        // Card rearrangement: map slot order -> cards by id. Drag handling is driven by
+        // the application-wide message filter (see MainForm.Cards.cs), which sees every
+        // raw mouse message in the app's queue — no per-control wiring, no dead spots.
+        _cardById = new Dictionary<string, CardPanel>(StringComparer.Ordinal)
+        {
+            ["cpu"] = _cpuCard,
+            ["ram"] = _ramCard,
+            ["gpu"] = _gpuSelector,
+            ["storage"] = _driveSelector
+        };
+        Application.AddMessageFilter(this);
 
         // Right-click any card title to rename it; the name is remembered across launches.
         _cpuTitle.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) RenameCardTitle(_cpuTitle, "cpu", _cpuTitle.Text, n => _cpuTitle.Text = n); };
@@ -689,7 +707,7 @@ public sealed class MainForm : Form
         ShowTab(true);
     }
 
-    private Panel MakeCard(string titleText, GlyphKind kind, out Label titleL, out Label big, out Label sub1, out Label sub2, out Label sub3, out LoadBar bar, out UsageRing ring)
+    private CardPanel MakeCard(string titleText, GlyphKind kind, out Label titleL, out Label big, out Label sub1, out Label sub2, out Label sub3, out LoadBar bar, out UsageRing ring)
     {
         // Build at a representative size so right/bottom anchors compute correct offsets.
         var card = new CardPanel { Size = new Size(360, 210) };
@@ -773,13 +791,22 @@ public sealed class MainForm : Form
         int rightX = margin + colW + gap;
         int halfH = (contentHeight - gap) / 2;
 
-        _cpuCard.Bounds = new Rectangle(leftX, contentTop, colW, halfH);
-        _ramCard.Bounds = new Rectangle(leftX, contentTop + halfH + gap, colW, contentHeight - halfH - gap);
-        _gpuSelector.Bounds = new Rectangle(rightX, contentTop, colW, halfH);
-        _driveSelector.Bounds = new Rectangle(rightX, contentTop + halfH + gap, colW, contentHeight - halfH - gap);
+        // Slot rects: 0 = top-left, 1 = bottom-left, 2 = top-right, 3 = bottom-right.
+        _slotRects[0] = new Rectangle(leftX, contentTop, colW, halfH);
+        _slotRects[1] = new Rectangle(leftX, contentTop + halfH + gap, colW, contentHeight - halfH - gap);
+        _slotRects[2] = new Rectangle(rightX, contentTop, colW, halfH);
+        _slotRects[3] = new Rectangle(rightX, contentTop + halfH + gap, colW, contentHeight - halfH - gap);
+
+        // Each card occupies the slot named by the user's arrangement (_cardOrder).
+        for (int i = 0; i < _slotRects.Length; i++)
+            _cardById[_cardOrder[i]].Bounds = _slotRects[i];
 
         _footerLine.Bounds = new Rectangle(0, h - footerH, w, 1);
         _footerLeft.Location = new Point(UiLayout.Margin, h - footerH + 10);
+
+        // Lock icon sits at the footer's bottom-right, vertically centred in the footer strip.
+        const int lockS = 28;
+        _lockBtn.Bounds = new Rectangle(w - UiLayout.Margin - lockS, h - footerH + (footerH - lockS) / 2, lockS, lockS);
     }
 
     private void LayoutOptionsPanel()
@@ -1018,11 +1045,13 @@ public sealed class MainForm : Form
     private void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, temperature unit, and storage graph window to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, card arrangement, temperature unit, and storage graph window to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 
         Settings.ResetToDefaults();
+        _cardOrder = Settings.GetCardOrder();
+        LayoutMonitorPanel(); // snap the cards back into their default slots
 
         // Reflect the defaults in the in-memory UI state so the app matches immediately.
         _tempUnit = TempUnit.C;

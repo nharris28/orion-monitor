@@ -18,6 +18,25 @@ internal class CardPanel : Panel
         BackColor = Theme.Card;
     }
 
+    private bool _moveMode;
+    private bool _dropTarget;
+
+    /// <summary>When true the border is drawn in the mid grey to signal the card can be
+    /// dragged to another slot (move mode). Setting it repaints the border.</summary>
+    public bool MoveMode
+    {
+        get => _moveMode;
+        set { if (_moveMode != value) { _moveMode = value; Invalidate(); } }
+    }
+
+    /// <summary>When true this card is the current drop target of an in-flight drag:
+    /// the border is drawn at full brightness to show where the dragged card will land.</summary>
+    public bool DropTarget
+    {
+        get => _dropTarget;
+        set { if (_dropTarget != value) { _dropTarget = value; Invalidate(); } }
+    }
+
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
@@ -41,8 +60,11 @@ internal class CardPanel : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using var path = RoundedRect(ClientRectangle, UiLayout.CardRadius);
         using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
-        // Draw the border 0.5px inside so it is fully within the fill and not clipped
-        using (var p = new Pen(Theme.Line, 1f))
+        // Draw the border 0.5px inside so it is fully within the fill and not clipped.
+        // In move mode the border brightens to show the card is draggable; the current
+        // drop target of an in-flight drag gets the brightest border.
+        Color border = _dropTarget ? Theme.Hi : (_moveMode ? Theme.Md : Theme.Line);
+        using (var p = new Pen(border, 1f))
         {
             var inner = ClientRectangle;
             inner.Inflate(-1, -1);

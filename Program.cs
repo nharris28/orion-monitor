@@ -142,7 +142,7 @@ internal static class Program
             return;
         }
 
-        if (!IsAdmin())
+        if (!IsAdmin() && !TestElevationBypass())
         {
             using var dlg = new ElevationDialog();
             var result = dlg.ShowDialog();
@@ -171,6 +171,18 @@ internal static class Program
         }
 
         Application.Run(new MainForm());
+    }
+
+    // Automated UI tests launch the app without elevation via ORION_ALLOW_NON_ADMIN=1.
+    // The ORION_TEST constant is defined ONLY by the test-build command line, so the
+    // shipped build can never bypass elevation -- the env var is inert there.
+    private static bool TestElevationBypass()
+    {
+#if ORION_TEST
+        return Environment.GetEnvironmentVariable("ORION_ALLOW_NON_ADMIN") == "1";
+#else
+        return false;
+#endif
     }
 
     private static bool IsAdmin()

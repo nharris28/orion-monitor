@@ -16,7 +16,7 @@ namespace HwMonitor;
 /// </summary>
 internal sealed class SegButton : Panel
 {
-    private readonly string _text;
+    private string _text;
     private readonly Action _onClick;
     private bool _selected;
     private bool _hover;

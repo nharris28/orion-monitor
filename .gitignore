@@ -11,6 +11,8 @@ runtime_portable/
 dash/
 fd_app/
 fd_staging/
+binTest*/
+staging_deploy/
 
 # Installer build output (keep the .iss script, ignore the compiled setup exe)
 installer/
