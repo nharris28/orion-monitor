@@ -1,7 +1,13 @@
-# Releasing Orion Monitor — the rule
+# Releasing Orion Monitor — the rules
 
 **Every GitHub release gets a commensurate version bump. No exceptions.**
 A release is never pushed to GitHub without the version being raised first.
+
+**Every version update pushed to GitHub gets a succinct patch-notes section.**
+Written for a non-technical reader: 3–8 short bullets, plain language, no jargon,
+covering what changed (features, fixes, visuals). It lives in two places, kept
+identical: the GitHub Release body, and `installer/release-notes.md` (newest
+version first). Draft it as part of the release checklist — never an afterthought.
 
 ## Version bump checklist (do all of these together, in one pass)
 
@@ -12,7 +18,8 @@ A release is never pushed to GitHub without the version being raised first.
 5. **Tag the commit**: `git tag vX.Y.Z` on the release commit; push the tag.
 6. **Publish the GitHub release** `vX.Y.Z` with the installer zip as the asset.
 7. **Delete the previous release** from GitHub (keep only the latest online).
-8. Update `installer/release-notes.md` with the new version's changes.
+8. Write the **succinct patch-notes section** (see rule above): 3–8 plain-language bullets for this version.
+9. Update `installer/release-notes.md` — prepend the new version's section (newest first); the same text becomes the GitHub Release body.
 
 ## Notes
 
