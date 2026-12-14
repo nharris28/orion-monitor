@@ -98,8 +98,8 @@ public sealed class MainForm : Form
     private SegButton _win10 = null!, _win30 = null!, _win60 = null!;
     private WindowInput _winCustomInput = null!;
     private Label _winCustomHint = null!;
-    private Label _logSub = null!, _logHint = null!;
-    private SegButton _recordBtn = null!;
+    private Label _logSub = null!, _logHint = null!, _exportHint = null!;
+    private SegButton _recordBtn = null!, _exportBtn = null!;
     private Label _defaultsSub = null!, _defaultsHint = null!;
     private SegButton _restoreBtn = null!;
     private bool _showMonitor = true;
@@ -186,7 +186,8 @@ public sealed class MainForm : Form
             IsCpuEnabled = true,
             IsGpuEnabled = true,
             IsMemoryEnabled = true,
-            IsStorageEnabled = true
+            IsStorageEnabled = true,
+            IsMotherboardEnabled = true
         };
 
         Exception? openError = null;
@@ -286,7 +287,8 @@ public sealed class MainForm : Form
                     if (h.HardwareType is HardwareType.Cpu
                         or HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel
                         or HardwareType.Memory
-                        or HardwareType.Storage)
+                        or HardwareType.Storage
+                        or HardwareType.Motherboard)
                     {
                         try { h.Update(); } catch { }
                     }
@@ -452,6 +454,45 @@ public sealed class MainForm : Form
             rmi++;
         }
         s.RamTempMax = PickRamTemp(memTemps);
+
+        // ---- Motherboard fallback (cross-platform robustness) -------------------
+        // AMD Ryzen boards -- and many others -- publish the CPU package temperature
+        // only through the motherboard's Super I/O chip, not via the CPU object; and
+        // some boards report a DRAM/memory-area temperature there. These readings are
+        // used ONLY as a fallback, so a genuine CPU or memory reading always wins.
+        foreach (var mb in computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard))
+        {
+            foreach (var sensor in mb.Sensors)
+            {
+                if (sensor.SensorType != SensorType.Temperature) continue;
+                float v = sensor.Value ?? 0f;
+                if (v <= 0) continue;
+                string n = (sensor.Name ?? "").ToLowerInvariant();
+                if (s.CpuTemp <= 0 &&
+                    (n.Contains("cpu") || n.Contains("package") || n.Contains("tdie") || n.Contains("tcase")))
+                {
+                    s.CpuTemp = v;
+                }
+                if (s.RamTempMax <= 0 &&
+                    (n.Contains("dram") || n.Contains("memory") || n.Contains("dimm")))
+                {
+                    s.RamTempMax = v;
+                }
+            }
+        }
+
+        // ---- Super I/O CPU-temperature fallback (Nuvoton NCT6796D family) --------
+        // Some AMD X570 boards (e.g. ASRock X570 Steel Legend) expose the CPU package
+        // temperature ONLY via the Super I/O chip, and the library's one-shot detection
+        // can fail to latch it -- leaving a blank reading even though HWMonitor shows it.
+        // This reads the chip directly, but ONLY when we have no CPU temperature yet, so a
+        // genuine CPU/motherboard reading always wins and working machines never regress.
+        if (s.CpuTemp <= 0)
+        {
+            double? t = SuperIoCpuTemp.TryReadCelsius();
+            if (t is > 0)
+                s.CpuTemp = t.Value;
+        }
 
         return s;
     }
@@ -742,7 +783,7 @@ public sealed class MainForm : Form
         UiLayout.ScaleOptions(_optionsPanel, new OptionsRefs(
             _optHeading, _optSub, _unitC, _unitF, _unitK,
             _winSub, _win10, _win30, _win60, _winCustomInput, _winCustomHint,
-            _logSub, _logHint, _recordBtn,
+            _logSub, _logHint, _recordBtn, _exportHint, _exportBtn,
             _defaultsSub, _defaultsHint, _restoreBtn));
     }
 
@@ -798,6 +839,11 @@ public sealed class MainForm : Form
         _optionsPanel.Controls.Add(_logHint);
         _optionsPanel.Controls.Add(_recordBtn);
 
+        _exportHint = new Label { Text = "Saves every sensor reading to a text file you can share.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
+        _exportBtn = new SegButton("Export Sensor Report", ExportSensorReport);
+        _optionsPanel.Controls.Add(_exportHint);
+        _optionsPanel.Controls.Add(_exportBtn);
+
         _defaultsSub = new Label { Text = "Defaults", AutoSize = true, Font = new Font("Segoe UI", 9.5f), ForeColor = Lo, BackColor = Bg };
         _defaultsHint = new Label { Text = "Resets custom names, temperature unit, and graph window.", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg };
         _restoreBtn = new SegButton("Restore Defaults", RestoreDefaults);
@@ -817,6 +863,94 @@ public sealed class MainForm : Form
         // A single marker line when enabling so the log has a clear start; disabling
         // writes nothing -- the moment it is off, the app writes no disk at all.
         if (_recordLog) WriteMarker("Record Log enabled");
+    }
+
+    /// <summary>
+    /// "Export Sensor Report": one click writes a plain-text file listing every sensor the
+    /// running (elevated) app currently sees, so a non-technical user can share it with us and
+    /// we can pinpoint the exact sensor names on their machine. It reuses the app's own live
+    /// Computer instance (already admin) rather than opening a fresh non-elevated one, so the
+    /// reading is reliable. Reads the current cached values (the tick refreshes them every
+    /// second) instead of forcing a blocking native/WMI update on the UI thread.
+    /// </summary>
+    private void ExportSensorReport()
+    {
+        var computer = _computer;
+        if (computer is null)
+        {
+            MessageBox.Show(this,
+                "The sensor engine is not running yet. Please try again in a few seconds.",
+                "Export Sensor Report", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Orion Monitor - sensor report");
+        sb.AppendLine($"Generated: {DateTime.Now:o}");
+        sb.AppendLine();
+
+        try
+        {
+            foreach (var hw in computer.Hardware)
+            {
+                sb.AppendLine($"=== {hw.HardwareType} | {hw.Name}");
+                foreach (var s in hw.Sensors.OrderBy(x => x.SensorType).ThenBy(x => x.Name))
+                {
+                    string val;
+                    try { val = s.Value?.ToString() ?? "n/a"; }
+                    catch (Exception ex) { val = $"<error: {ex.Message}>"; }
+                    sb.AppendLine($"    {s.SensorType,-13} {s.Name,-45} {val}");
+                }
+                sb.AppendLine();
+            }
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("FATAL: " + ex);
+        }
+
+        // Super I/O CPU-temperature fallback diagnostic. On some AMD boards (e.g. X570)
+        // the CPU package temperature is exposed only via the Super I/O chip, and the
+        // library's one-shot detection can miss it. This step-by-step trace shows exactly
+        // where that read succeeds or fails (and which monitoring tools are running), so
+        // a blank CPU card can be diagnosed without guessing.
+        try
+        {
+            sb.Append(SuperIoCpuTemp.DiagnosticReport());
+            sb.AppendLine();
+        }
+        catch
+        {
+            sb.AppendLine("(Super I/O diagnostic unavailable)");
+            sb.AppendLine();
+        }
+
+        // Prefer the Desktop (easiest for a non-technical user to find and share); fall back
+        // to %TEMP% if the Desktop path is unavailable.
+        string target = string.Empty;
+        try
+        {
+            string desktop = System.Environment.GetFolderPath(System.Environment.SpecialFolder.DesktopDirectory);
+            if (!string.IsNullOrEmpty(desktop))
+                target = System.IO.Path.Combine(desktop, "Orion_Sensor_Report.txt");
+        }
+        catch { }
+        if (string.IsNullOrEmpty(target))
+            target = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Orion_Sensor_Report.txt");
+
+        try
+        {
+            System.IO.File.WriteAllText(target, sb.ToString());
+            MessageBox.Show(this,
+                "Sensor report saved to:\n\n" + target + "\n\nYou can attach or email this file.",
+                "Export Sensor Report", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Could not save the sensor report.\n\n" + ex.Message,
+                "Export Sensor Report", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void WriteSensorLine(Snapshot s)

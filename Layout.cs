@@ -164,7 +164,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         // Scale each custom control's internal text/box so it stays proportionate.
         o.UnitC.TextScale = o.UnitF.TextScale = o.UnitK.TextScale = s;
         o.Win10.TextScale = o.Win30.TextScale = o.Win60.TextScale = s;
-        o.Record.TextScale = o.Restore.TextScale = s;
+        o.Record.TextScale = o.Export.TextScale = o.Restore.TextScale = s;
         o.WinCustom.TextScale = s;
 
         int bh = L(52);
@@ -201,6 +201,10 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         y = OptHint(o.LogHint, ml, y, f.Hint, L(4));
         y += L(10);
         o.Record.Bounds = new Rectangle(ml, y, bw3, bh);
+        y += bh + L(16);
+        y = OptHint(o.ExportHint, ml, y, f.Hint, L(4));
+        y += L(10);
+        o.Export.Bounds = new Rectangle(ml, y, bw3, bh);
         y += bh + L(28);
 
         // ---- defaults ----
@@ -239,18 +243,18 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
 /// </summary>
 internal readonly struct OptionsRefs
 {
-    public readonly Label Heading, UnitSub, WinSub, WinHint, LogSub, LogHint, DefaultsSub, DefaultsHint;
-    public readonly SegButton UnitC, UnitF, UnitK, Win10, Win30, Win60, Record, Restore;
+    public readonly Label Heading, UnitSub, WinSub, WinHint, LogSub, LogHint, ExportHint, DefaultsSub, DefaultsHint;
+    public readonly SegButton UnitC, UnitF, UnitK, Win10, Win30, Win60, Record, Export, Restore;
     public readonly WindowInput WinCustom;
 
     public OptionsRefs(Label heading, Label unitSub, SegButton unitC, SegButton unitF, SegButton unitK,
         Label winSub, SegButton win10, SegButton win30, SegButton win60, WindowInput winCustom, Label winHint,
-        Label logSub, Label logHint, SegButton record,
+        Label logSub, Label logHint, SegButton record, Label exportHint, SegButton exportBtn,
         Label defSub, Label defHint, SegButton restore)
     {
         Heading = heading; UnitSub = unitSub; UnitC = unitC; UnitF = unitF; UnitK = unitK;
         WinSub = winSub; Win10 = win10; Win30 = win30; Win60 = win60; WinCustom = winCustom; WinHint = winHint;
-        LogSub = logSub; LogHint = logHint; Record = record;
+        LogSub = logSub; LogHint = logHint; Record = record; ExportHint = exportHint; Export = exportBtn;
         DefaultsSub = defSub; DefaultsHint = defHint; Restore = restore;
     }
 }
