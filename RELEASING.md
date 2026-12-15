@@ -21,6 +21,17 @@ version first). Draft it as part of the release checklist — never an afterthou
 8. Write the **succinct patch-notes section** (see rule above): 3–8 plain-language bullets for this version.
 9. Update `installer/release-notes.md` — prepend the new version's section (newest first); the same text becomes the GitHub Release body.
 
+## PawnIO sensor driver (bundled since the 1.4.x line)
+
+The installer checks for the PawnIO kernel driver (registry key
+`HKLM\SYSTEM\CurrentControlSet\Services\PawnIO`, fallback `{sys}\PawnIOLib.dll`).
+If missing, it offers to run the bundled official installer
+(`vendor/PawnIO_setup-2.2.0.exe`, from github.com/namazso/PawnIO.Setup).
+Without PawnIO, CPU and RAM temperature sensors read as "n/a" (GPU temp, SSD temp,
+and CPU load still work — they don't need the driver). If a newer PawnIO release
+comes out, refresh the bundled copy and rename the `#define`/`ExtractTemporaryFile`
+references in `OrionMonitor.iss`.
+
 ## Notes
 
 - The user has asked that installers only be updated on explicit approval — never push a release without being told to.

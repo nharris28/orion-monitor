@@ -10,6 +10,10 @@
   #define MyAppSource  "D:\Orion Monitor"
 #endif
 #define MyAppProject "D:\AI projects\HwMonitor"
+; Official PawnIO sensor driver installer (github.com/namazso/PawnIO.Setup).
+; Bundled so the setup can offer to install it when missing — without it,
+; CPU/RAM temperature sensors read as "n/a" on the target machine.
+#define PawnIOInstaller "D:\AI projects\HwMonitor\vendor\PawnIO_setup-2.2.0.exe"
 
 [Setup]
 ; NOTE: a fixed AppId keeps upgrades/uninstall working across reinstalls.
@@ -46,6 +50,7 @@ Name: "startup"; Description: "Start Orion Monitor at &login"; GroupDescription:
 [Files]
 Source: "{#MyAppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#MyAppProject}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PawnIOInstaller}"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -57,3 +62,38 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// PawnIO is the kernel driver the sensor library uses for CPU/RAM temperature.
+// Detection: its service registration under HKLM\SYSTEM\CurrentControlSet\Services.
+function PawnIOInstalled: Boolean;
+begin
+  Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Services\PawnIO');
+  if not Result then
+    Result := FileExists(ExpandConstant('{sys}\PawnIOLib.dll'));
+end;
+
+procedure CurStepPressed(Step: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (Step = ssInstall) and not PawnIOInstalled then
+  begin
+    if WizardSilent then Exit;
+    if MsgBox('Orion Monitor uses a small, official sensor driver called PawnIO ' #13#10 +
+               'to read CPU and memory temperatures.' #13#13 #13#10 +
+               'It does not appear to be installed on this PC.' #13#13 +
+               'Install the sensor driver now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
+    begin
+      ExtractTemporaryFile('PawnIO_setup-2.2.0.exe');
+      if not Exec(ExpandConstant('{tmp}\PawnIO_setup-2.2.0.exe'), '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
+        MsgBox('Could not start the PawnIO installer.' #13#13 #13#10 +
+               'You can install it manually from github.com/namazso/PawnIO.Setup — ' #13#10 +
+               'CPU and memory temperatures stay unavailable until it is installed.',
+               mbError, MB_OK)
+      else if ResultCode <> 0 then
+        MsgBox('The PawnIO installer finished with an error (code ' + IntToStr(ResultCode) + ').', mbError, MB_OK)
+      // ResultCode 0 (driver installed) → continue silently.
+    end;
+  end;
+end;
