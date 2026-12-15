@@ -180,6 +180,10 @@ internal static class Program
             return;
         }
 
+        // Offer to install the PawnIO sensor driver if it is missing (self-heal;
+        // restarts the app after a successful install). No-op once present.
+        PawnIoCheck.EnsureAtStartup();
+
         Application.Run(new MainForm());
     }
 

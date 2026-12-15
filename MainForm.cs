@@ -1027,6 +1027,11 @@ public sealed partial class MainForm : Form, IMessageFilter
             sb.AppendLine("FATAL: " + ex);
         }
 
+        // PawnIO driver status: without it, every hardware-level reading (CPU /
+        // memory temps, including the Super I/O fallback below) is unavailable.
+        sb.AppendLine("PawnIO sensor driver: " + (PawnIoCheck.IsPresent() ? "present" : "MISSING — install it to enable CPU/memory temperatures"));
+        sb.AppendLine();
+
         // Super I/O CPU-temperature fallback diagnostic. On some AMD boards (e.g. X570)
         // the CPU package temperature is exposed only via the Super I/O chip, and the
         // library's one-shot detection can miss it. This step-by-step trace shows exactly

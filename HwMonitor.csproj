@@ -10,7 +10,7 @@
     <AssemblyName>OrionMonitor</AssemblyName>
     <!-- Single source of truth for the app version. Per RELEASING.md, bump this
          together with the .iss version and the git tag for EVERY GitHub release. -->
-    <Version>1.4.1</Version>
+    <Version>1.4.2</Version>
     <AssemblyTitle>Orion Monitor</AssemblyTitle>
     <Product>Orion Monitor</Product>
     <ApplicationIcon>orion.ico</ApplicationIcon>
@@ -25,6 +25,9 @@
     <EmbeddedResource Include="ssd_icon.png" />
     <EmbeddedResource Include="gpu_icon.png" />
     <EmbeddedResource Include="orion.ico" />
+    <!-- Official PawnIO sensor-driver installer, offered by the app at runtime
+         when the driver is missing (see PawnIoCheck.cs). -->
+    <EmbeddedResource Include="vendor\PawnIO_setup-2.2.0.exe" LogicalName="pawnio-setup.exe" />
   </ItemGroup>
 
 </Project>
