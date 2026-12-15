@@ -14,6 +14,11 @@ internal sealed class UsageRing : Control
     private float _target;   // destination (set by external code)
     private float _display;  // animated current value (eases toward _target)
 
+    /// <summary>Optional custom fill-color mapping (fraction 0..1 → color). When null the
+    /// ring uses the standard heat gradient; the Drive Health card sets this to invert it
+    /// so 100% health reads blue and 0% reads red.</summary>
+    public Func<float, Color>? ColorFn;
+
     // Arc geometry: 270° sweep, gap centered at 90° (6 o'clock / bottom)
     private const float GapCenter = 90f;   // 6 o'clock in GDI+ (0°=3oclock, 90°=6oclock)
     private const float GapWidth = 90f;    // 90° gap
@@ -85,7 +90,7 @@ internal sealed class UsageRing : Control
         // Filled arc (heat-colored, rounded ends) — sweeps from left to right
         if (_display > 0.005f)
         {
-            Color fill = LoadBar.HeatColor(_display);
+            Color fill = ColorFn?.Invoke(_display) ?? LoadBar.HeatColor(_display);
             using var arcPen = new Pen(fill, thickness)
             {
                 StartCap = LineCap.Round,

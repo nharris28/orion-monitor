@@ -100,27 +100,33 @@ internal sealed class GpuSelector : CardPanel
         _glyph.Size = new Size(ggw, ggh);
         _glyph.Location = new Point(w - ggw - pad - GlyphRightInset, CardScale.L(UiLayout.GlyphTop, s));
 
-        _bigTemp.Font = f.Big;
-        _bigTemp.Location = new Point(pad, CardScale.L(UiLayout.BigTempTop, s));
+        int bh = CardScale.L(UiLayout.BarHeight, s);
+        int barTop = h - CardScale.L(8, s) - bh;
+        UiLayout.FitBigTemp(_bigTemp, _picker.Bottom, barTop, s, pad);
 
-        _hot.Font = f.Sub;
-        _metrics.Font = f.Sub;
-        _amps.Font = f.Sub;
+        int subY = CardScale.L(UiLayout.Sub1Top, s);
+        // Sub font shrinks only when the card is too short for three stacked lines,
+        // so they always fit above the bar instead of spilling past the card edge.
+        // FitSubStack solves the font AND the placement metrics together (no floor),
+        // so the third line (amps) can never overflow past the bar on short cards.
+        var (subFont, subBoxH, subPitch) = UiLayout.FitSubStack(f.Sub, barTop - CardScale.L(4, s) - subY);
+        _hot.Font = subFont;
+        _metrics.Font = subFont;
+        _amps.Font = subFont;
         // Each metric is its own single-line, right-aligned label so no line can ever
         // clip behind the temperature or at the label edge: hot spot, then volts/watts,
         // then amps — one clean line each. Box height and pitch are DPI-aware (derived
         // from the font's real pixel height) so descenders never clip at any scale.
-        var (subBoxH, subPitch) = UiLayout.SubMetrics(this, f.Sub);
-        int subY = CardScale.L(UiLayout.Sub1Top, s);
         _hot.Bounds = new Rectangle(pad, subY, w - pad * 2, subBoxH);
         _metrics.Bounds = new Rectangle(pad, subY + subPitch, w - pad * 2, subBoxH);
         _amps.Bounds = new Rectangle(pad, subY + 2 * subPitch, w - pad * 2, subBoxH);
 
-        int bh = CardScale.L(UiLayout.BarHeight, s);
-        _bar.Bounds = new Rectangle(pad + 2, h - CardScale.L(8, s) - bh, w - (pad + 2) * 2, bh);
+        _bar.Bounds = new Rectangle(pad + 2, barTop, w - (pad + 2) * 2, bh);
 
-        // Ring positioned directly below the temperature number, left-aligned with it;
-        // Y is derived from the label's real height so it never overlaps at any DPI.
+        // Ring positioned directly below the temperature number, centred on the number's
+        // centre line; Y is derived from the label's real height so it never overlaps at
+        // any DPI. Re-run on every data tick via RepositionRing, since the AutoSize label
+        // changes width as the reading changes.
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, s);
     }
 
@@ -179,6 +185,11 @@ internal sealed class GpuSelector : CardPanel
         UpdateInfo();
     }
 
+    /// <summary>Re-centres the usage ring under the big temperature label. The label is
+    /// AutoSize, so its width changes whenever the temperature text changes; without this
+    /// the ring stays centred on the stale text width and drifts off the number.</summary>
+    private void RepositionRing() => UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
+
     public void UpdateInfo()
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _gpus.Count)
@@ -189,6 +200,7 @@ internal sealed class GpuSelector : CardPanel
             _amps.Text = "";
             _bar.Value = 0;
             _ring.Value = 0;
+            RepositionRing();
             return;
         }
 
@@ -228,6 +240,7 @@ internal sealed class GpuSelector : CardPanel
         _amps.Text = line2;
         _bar.Value = MainForm.TempBarValue(temp, 100);
         _ring.Value = (float)Math.Clamp(load / 100.0, 0, 1);
+        RepositionRing();
     }
 
     // Metric readout split across two single-line labels: volts + watts on the first,

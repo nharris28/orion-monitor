@@ -41,6 +41,53 @@ internal static class ScaledFonts
     }
 
     private static readonly Dictionary<float, Set> _cache = new();
+    private static readonly Dictionary<float, Font> _bigCache = new();
+    private static readonly Dictionary<float, Font> _subCache = new();
+
+    /// <summary>
+    /// Shrinks a cached display font so its real pixel height fits in maxPx, without ever
+    /// going below 10px. Used when a card is too short (wide-and-short cards) for the
+    /// preferred 30pt temperature / 9pt sub fonts — the glyphs stay crisp because only
+    /// discrete sizes are ever created and each is cached once.
+    /// </summary>
+    private static Font FitCached(Dictionary<float, Font> cache, Font reference, float maxPx)
+    {
+        if (maxPx >= reference.Height) return reference;
+        if (maxPx < 10f) maxPx = 10f;
+        float pt = reference.SizeInPoints * maxPx / reference.Height;
+        return AtPt(cache, reference, pt);
+    }
+
+    /// <summary>
+    /// Returns a cached font at the given point size (quantized to 0.5pt steps, same
+    /// typeface as the reference). Sizes are cached, so continuous resizing never
+    /// allocates a new font per pixel. The 4pt floor is an emergency legibility limit
+    /// only used by UiLayout.FitSubStack when a card is too short for anything larger.
+    /// </summary>
+    private static Font AtPt(Dictionary<float, Font> cache, Font reference, float pt)
+    {
+        float key = (float)Math.Floor(pt * 2f) / 2f;
+        if (key >= reference.SizeInPoints) return reference;
+        if (key < 4f) key = 4f;
+        float ck = key * 1000f + (reference.FontFamily == Theme.LightFace ? 0f : 1f);
+        if (!cache.TryGetValue(ck, out var fnt))
+        {
+            fnt = new Font(reference.FontFamily, key);
+            cache[ck] = fnt;
+            if (cache.Count > 24)
+            {
+                // Same non-disposing eviction policy as the main set cache: live controls
+                // may still reference evicted fonts until their next layout pass.
+                cache.Clear();
+                cache[ck] = fnt;
+            }
+        }
+        return fnt;
+    }
+
+    internal static Font BigFit(Font reference, float maxPx) => FitCached(_bigCache, reference, maxPx);
+    internal static Font SubFit(Font reference, float maxPx) => FitCached(_subCache, reference, maxPx);
+    internal static Font SubAtPt(Font reference, float pt) => AtPt(_subCache, reference, pt);
 
     internal static Set Get(float s)
     {

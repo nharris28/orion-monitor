@@ -113,7 +113,7 @@ internal static class Settings
     /// several cards of the same type, e.g. two storage cards pointing at different drives.</summary>
     private static bool IsValidCardOrder(IEnumerable<string> order)
     {
-        var expected = new HashSet<string>(DefaultCardOrder);
+        var expected = new HashSet<string>(DefaultCardOrder) { "health" }; // "health" is an add-on card type: valid if present, never in the default arrangement
         var count = 0;
         foreach (var id in order)
         {

@@ -38,8 +38,9 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int BarBottom  = 20;  // distance from card bottom to the bar
     internal const float CardRadius = 12f; // card corner radius
 
-    // Places the usage ring directly below the temperature label, left-aligned with it,
-    // sized to fit in the gap between the label's real bottom edge and the bar's top edge.
+    // Places the usage ring directly below the temperature label, horizontally centered
+    // on the label's center line, sized to fit the gap between the label's real bottom
+    // edge and the bar's top edge.
     // Deriving the position from the actual control heights (not fixed constants) keeps the
     // ring unclipped and non-overlapping at every DPI scale and every card size.
     /// <summary>
@@ -70,9 +71,106 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         int maxSize = CardScale.L(RingSize, scale);
         int size = Math.Min(maxSize, Math.Max(20, room));
         ring.Size = new Size(size, size);
-        ring.Location = new Point(CardScale.L(Padding, scale), top);
+        // Center the ring under the temperature number's center line (the placement rule
+        // from the user's red-ink annotations). The left clamp is a 2px margin rather than
+        // the card padding: when the temp number is narrower than the ring, a padding clamp
+        // would shove the ring to the card edge and break the center alignment; with this
+        // margin the ring can only bleed a couple of px into the padding, never past the
+        // card boundary, so the center line always matches the number's.
+        int minX = CardScale.L(2, scale);
+        int padX = CardScale.L(Padding, scale);
+        // Centre on the digits only, not the trailing degree symbol: the AutoSize label
+        // includes the ° glyph, which would visually shift the ring right of the number.
+        string t = tempLabel.Text ?? "";
+        int digits = 0;
+        while (digits < t.Length && (char.IsDigit(t[digits]) || (digits == 0 && t[digits] == '-'))) digits++;
+        int cx;
+        if (digits > 0)
+            cx = tempLabel.Left + TextRenderer.MeasureText(t.Substring(0, digits), tempLabel.Font).Width / 2;
+        else
+            cx = tempLabel.Left + tempLabel.Width / 2;
+        int x = cx - size / 2;
+        int maxX = (ring.Parent?.ClientSize.Width ?? int.MaxValue) - padX - size;
+        x = Math.Max(minX, Math.Min(x, maxX));
+        ring.Location = new Point(x, top);
         ring.BringToFront();
     }
+
+    /// <summary>
+    /// Places the big temperature label so the vertical stack title → temp → ring → bar
+    /// always fits, even when a card is very wide and short (many cards in a small window).
+    /// When the space between the title and the temperature bar is too tight for the full
+    /// size font, the label is pulled up toward the title and its font is shrunk to fit,
+    /// so the ring below it keeps a real size instead of collapsing.
+    /// </summary>
+    internal static void FitBigTemp(Label big, int titleBottom, int barTop, float s, int pad)
+    {
+        var f = ScaledFonts.Get(s);
+        int gap = CardScale.L(4, s);
+        int fontWant = f.Big.Height;
+        int ringWant = CardScale.L(RingSize, s);
+        int fontFloor = CardScale.L(14, s);
+
+        // Preferred Y; if the card is too short to fit font + ring below it, pull the
+        // temperature up toward the title to reclaim the dead space.
+        int top = CardScale.L(BigTempTop, s);
+        int wantStack = fontWant + ringWant + gap;
+        if (barTop - top < wantStack)
+        {
+            int tightTop = titleBottom + CardScale.L(2, s);
+            top = Math.Max(tightTop, Math.Min(top, barTop - wantStack));
+        }
+
+        // Split the remaining budget: the ring gets priority, the font shrinks to fit.
+        // The font takes ~45% of a tight budget so the ring keeps a readable size even on
+        // wide-and-short cards (7+ cards in a small window).
+        int budget = Math.Max(0, barTop - top - gap);
+        if (budget < fontWant + ringWant)
+        {
+            int fontPx = Math.Min(fontWant, Math.Max(fontFloor, (int)(budget * 0.45f)));
+            big.Font = ScaledFonts.BigFit(f.Big, fontPx);
+        }
+        else
+        {
+            big.Font = f.Big;
+        }
+        big.Location = new Point(pad, top);
+    }
+
+    /// <summary>
+    /// Picks the largest sub-label font (0.5pt quantized steps) whose three-line stack
+    /// fits within availableH pixels, and returns the font together with the box height
+    /// and line pitch used for the fit, so callers place the lines with the exact metrics
+    /// that were solved. This is the single source of truth for the sub-label stack: the
+    /// font and the placement can never disagree, which is what keeps the third metric
+    /// line (volts/watts/amps) inside the card on wide-and-short cards.
+    /// </summary>
+    internal static (Font font, int boxH, int pitch) FitSubStack(Font sub, int availableH)
+    {
+        if (availableH <= 0) return (sub, 0, 0);
+        var (boxH0, pitch0) = SubMetrics(null!, sub);
+        if (2 * pitch0 + boxH0 <= availableH) return (sub, boxH0, pitch0);
+
+        // Step the font down in 0.5pt increments until the stack truly fits.
+        float startPt = (float)Math.Floor(sub.SizeInPoints * 2f) / 2f;
+        for (float pt = startPt - 0.5f; pt >= 4f; pt -= 0.5f)
+        {
+            var f = ScaledFonts.SubAtPt(sub, pt);
+            var (b, p) = SubMetrics(null!, f);
+            if (2 * p + b <= availableH) return (f, b, p);
+        }
+
+        // Emergency compression: even the 4pt stack does not fit (extremely short card).
+        // Compress the inter-line pitch so every line stays inside the card instead of
+        // spilling past its edge. Lines nearly touch, but nothing is ever clipped.
+        var fMin = ScaledFonts.SubAtPt(sub, 4f);
+        var (bMin, pMin) = SubMetrics(null!, fMin);
+        int tightPitch = Math.Min(pMin, Math.Max(0, (availableH - bMin) / 2));
+        return (fMin, bMin, tightPitch);
+    }
+
+    /// <summary>Font-only convenience wrapper around <see cref="FitSubStack"/>.</summary>
+    internal static Font FitSubFont(Font sub, int availableH) => FitSubStack(sub, availableH).font;
 
     /// <summary>
     /// Lays out a standard card's interior at the scale implied by the card's current size:
@@ -96,20 +194,23 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         glyph.Size = new Size(gw, gh);
         glyph.Location = new Point(cw - gw - pad - inset, CardScale.L(GlyphTop, s));
 
-        big.Font = f.Big;
-        big.Location = new Point(pad, CardScale.L(BigTempTop, s));
+        int bh = CardScale.L(BarHeight, s);
+        int barTop = ch - CardScale.L(8, s) - bh;
+        FitBigTemp(big, CardScale.L(TitleTop, s) + CardScale.L(20, s), barTop, s, pad);
 
-        sub1.Font = f.Sub;
-        sub2.Font = f.Sub;
-        sub3.Font = f.Sub;
-        var (subBoxH, subPitch) = SubMetrics(card, f.Sub);
         int subY = CardScale.L(Sub1Top, s);
+        // Solve the font AND the placement metrics together so the three lines can never
+        // disagree with the available space (no Math.Max floor: a truly short card must
+        // be allowed to compress rather than overflow past the bar).
+        var (subFont, subBoxH, subPitch) = FitSubStack(f.Sub, barTop - CardScale.L(4, s) - subY);
+        sub1.Font = subFont;
+        sub2.Font = subFont;
+        sub3.Font = subFont;
         sub1.Bounds = new Rectangle(pad, subY, cw - pad * 2, subBoxH);
         sub2.Bounds = new Rectangle(pad, subY + subPitch, cw - pad * 2, subBoxH);
         sub3.Bounds = new Rectangle(pad, subY + 2 * subPitch, cw - pad * 2, subBoxH);
 
-        int bh = CardScale.L(BarHeight, s);
-        bar.Bounds = new Rectangle(pad + 2, ch - CardScale.L(8, s) - bh, cw - (pad + 2) * 2, bh);
+        bar.Bounds = new Rectangle(pad + 2, barTop, cw - (pad + 2) * 2, bh);
 
         PlaceRing(ring, big, bar, s);
     }

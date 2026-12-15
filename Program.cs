@@ -10,13 +10,15 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         // Single pass over the arguments; each flag may carry one optional value.
-        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false;
+        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false, smartProbe = false;
         string? dumpMemPath = null, renderPath = null, renderPopupPath = null, renderDialogPath = null, renderShotPath = null, renderShotOptsPath = null, shotLocPath = null, shotOptsLocPath = null;
         int renderShotW = 0, renderShotH = 0, shotLocX = 0, shotLocY = 0, shotOptsLocX = 0, shotOptsLocY = 0;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].Equals("--list-monitors", StringComparison.OrdinalIgnoreCase))
                 listMonitors = true;
+            else if (args[i].Equals("--smartprobe", StringComparison.OrdinalIgnoreCase))
+                smartProbe = true;
             else if (args[i].Equals("--dump", StringComparison.OrdinalIgnoreCase))
                 dump = true;
             else if (args[i].Equals("--dumpmem", StringComparison.OrdinalIgnoreCase))
@@ -81,6 +83,14 @@ internal static class Program
         if (dump)
         {
             Dump.Run();
+            return;
+        }
+
+        // SMART probe: dump physical drives + raw SMART evidence for verifying the
+        // HealthCard parser on real hardware. Requires elevation (the app self-elevates).
+        if (smartProbe)
+        {
+            SmartHealth.Probe();
             return;
         }
 

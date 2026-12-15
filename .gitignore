@@ -33,3 +33,6 @@ orion.png
 # OS noise
 Thumbs.db
 Desktop.ini
+
+# Staging copy used for installer builds (regenerable)
+staging_publish/

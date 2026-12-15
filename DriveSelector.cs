@@ -65,8 +65,10 @@ internal sealed class DriveSelector : CardPanel
         _ring.Anchor = AnchorStyles.Top;
         _ring.BringToFront();
 
-        // Live read/write activity chart. Added before the big temperature + readout text so
-        // it stays behind them in z-order; Relayout positions it to the right of the ring.
+        // Live read/write activity chart. NB: WinForms z-order puts EARLIER-added controls
+        // IN FRONT of later ones, so the graph must be explicitly sent to the back after
+        // the text labels are added (see _io.BringToFront below) — otherwise this opaque
+        // panel paints over the second read/write line. Relayout positions it right of the ring.
         _graph = new IoGraph { BackColor = Theme.Card };
         Controls.Add(_graph);
 
@@ -77,6 +79,7 @@ internal sealed class DriveSelector : CardPanel
         // AutoSize (not a fixed box) so the two read/write lines always fit at any DPI scale.
         _io = new Label { Text = "read –\nwrite –", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };
         Controls.Add(_io);
+        _io.BringToFront();   // sit above the opaque activity graph so BOTH lines render
         int ioW = _io.PreferredWidth > 0 ? _io.PreferredWidth : 60;
         _io.Location = new Point(Width - UiLayout.Padding - ioW, UiLayout.GlyphTop + UiLayout.GlyphSize + 4);
         _io.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -125,10 +128,11 @@ internal sealed class DriveSelector : CardPanel
         int bh = CardScale.L(UiLayout.BarHeight, s);
         _bar.Bounds = new Rectangle(pad + 2, h - CardScale.L(8, s) - bh, w - (pad + 2) * 2, bh);
 
-        _bigTemp.Font = f.Big;
-        _bigTemp.Location = new Point(pad, CardScale.L(UiLayout.BigTempTop, s));
-        // Ring positioned directly below the temperature number, left-aligned with it;
-        // Y is derived from the label's real height so it never overlaps at any DPI.
+        UiLayout.FitBigTemp(_bigTemp, _picker.Bottom, _bar.Top, s, pad);
+        // Ring positioned directly below the temperature number, centered on the
+        // number's center line; derived from the label's real height so it never
+        // overlaps or clips at any DPI. Re-run on every data tick via RepositionRing
+        // below, since the AutoSize label changes width as the reading changes.
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, s);
 
         // _io is AutoSize + anchored Top|Right, so it tracks its right edge and fits any DPI automatically.
@@ -277,6 +281,11 @@ internal sealed class DriveSelector : CardPanel
         UpdateInfo();
     }
 
+    /// <summary>Re-centres the usage ring under the big temperature label. The label is
+    /// AutoSize, so its width changes whenever the temperature text changes; without this
+    /// the ring stays centred on the stale text width and drifts off the number.</summary>
+    private void RepositionRing() => UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
+
     public void UpdateInfo()
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _drives.Count)
@@ -285,6 +294,7 @@ internal sealed class DriveSelector : CardPanel
             _io.Text = "select a drive";
             _bar.Value = 0;
             _ring.Value = 0;
+            RepositionRing();
             return;
         }
 
@@ -305,6 +315,7 @@ internal sealed class DriveSelector : CardPanel
         _ring.Value = StorageUsedFraction(d);
         // One sample per tick feeds the rolling activity chart (label + graph share the read).
         _graph.Push(io.read, io.write);
+        RepositionRing();
         AlignDots();
     }
 

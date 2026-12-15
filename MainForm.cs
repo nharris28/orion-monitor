@@ -576,6 +576,16 @@ public sealed partial class MainForm : Form, IMessageFilter
             || n.Contains("critical");
     }
 
+    /// <summary>Re-centres a basic card's usage ring under its big temperature label.
+    /// The label is AutoSize, so its width changes whenever the temperature text changes
+    /// ("–" → "52°" → "5°"); without this call the ring would stay centred on the stale
+    /// text width and drift off the number's centre line as the reading changes.</summary>
+    private static void RepositionCardRing(CardEntry ce)
+    {
+        if (ce.Panel is null || ce.Big is null || ce.Bar is null || ce.Ring is null) return;
+        UiLayout.PlaceRing(ce.Ring, ce.Big, ce.Bar, CardScale.Factor(ce.Panel.ClientSize.Width, ce.Panel.ClientSize.Height));
+    }
+
     private void Apply(Snapshot s)
     {
         _lastSnap = s;
@@ -591,6 +601,7 @@ public sealed partial class MainForm : Form, IMessageFilter
             ce.Sub3!.Text = Metrics(s.CpuVolt, s.CpuPower, s.CpuCurrent);
             ce.Bar!.Value = TempBarValue(s.CpuTemp, 100);
             ce.Ring!.Value = (float)Math.Clamp(s.CpuLoad / 100.0, 0, 1);
+            RepositionCardRing(ce);
         }
 
         foreach (var re in FindCards("ram"))
@@ -601,6 +612,7 @@ public sealed partial class MainForm : Form, IMessageFilter
             re.Sub3!.Text = "";
             re.Bar!.Value = TempBarValue(s.RamTempMax, 100);
             re.Ring!.Value = (float)Math.Clamp(s.RamLoad / 100.0, 0, 1);
+            RepositionCardRing(re);
         }
 
         // Live device pickers (GPU + drives) read the selected hardware's sensors directly,
@@ -608,6 +620,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         // list labels current.
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
+        foreach (var hc in FindCardPanels<HealthCard>("health")) hc.RefreshHealth();
 
         if (_recordLog) WriteSensorLine(s);
 
@@ -622,8 +635,8 @@ public sealed partial class MainForm : Form, IMessageFilter
         bool any = false;
         foreach (CardEntry entry in _cards)
         {
-            any |= entry.Bar!.Animate();
-            any |= entry.Ring!.Animate();
+            any |= entry.Bar?.Animate() ?? false;
+            any |= entry.Ring?.Animate() ?? false;
         }
         if (!any) _animTimer.Stop();
     }
@@ -649,6 +662,7 @@ public sealed partial class MainForm : Form, IMessageFilter
             RamLoad = 84
         });
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.DemoPopulate();
+        foreach (var hc in FindCardPanels<HealthCard>("health")) hc.DemoPopulate();
         foreach (var ce in FindCards("cpu")) if (ce.Title != null) ce.Title.Text = "Intel Core i7-14700K";
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.DemoPopulate();
         foreach (var re in FindCards("ram")) if (re.Title != null) re.Title.Text = "Samsung DDR5 \u00b7 32 GB";
@@ -730,9 +744,9 @@ public sealed partial class MainForm : Form, IMessageFilter
         sub2 = MakeSubLabel(); sub2.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub2Top, card.Width - 28, UiLayout.SubHeight);
         sub3 = MakeSubLabel(); sub3.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub3Top, card.Width - 28, UiLayout.SubHeight);
         bar = new LoadBar { Height = UiLayout.BarHeight, Width = card.Width - 32, Location = new Point(UiLayout.Padding + 2, card.Height - UiLayout.BarBottom) };
-        // Ring positioned directly below the temperature number, left-aligned with it;
-        // PlaceRing derives its Y from the label's real rendered height so it never
-        // overlaps or clips at any DPI scale.
+        // Ring positioned directly below the temperature number, centred on the number's
+        // centre line; PlaceRing derives its Y from the label's real rendered height so it
+        // never overlaps or clips at any DPI scale, and Apply re-centres it on every tick.
         ring = new UsageRing { Size = new Size(UiLayout.RingSize, UiLayout.RingSize), Location = new Point(UiLayout.Padding, UiLayout.RingTop) };
         var ringRef = ring;
 
@@ -1223,6 +1237,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         "ram" => CreateBasicCard("ram", GlyphKind.Ram),
         "gpu" => CreateSelectorCard(new GpuSelector(), "gpu"),
         "storage" => CreateSelectorCard(new DriveSelector(), "storage"),
+        "health" => CreateSelectorCard(new HealthCard(), "health"),
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown card id")
     };
 
@@ -1257,6 +1272,10 @@ public sealed partial class MainForm : Form, IMessageFilter
                 entry.Ring = d.GetRing();
                 d.RenameRequested += () => RenameDevice(d.Picker, d.SelectedRealName, "storage", d.SelectedDisplayName(), d.RefreshTemps);
                 if (_computer != null) d.Populate(_computer.Hardware);
+                break;
+            case HealthCard hc:
+                entry.Ring = hc.GetRing(); // no temperature bar — the health ring is this card's gauge
+                hc.Populate();
                 break;
         }
         return entry;
@@ -1352,7 +1371,7 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private static readonly (string Id, string Label)[] CardTypes =
     {
-        ("cpu", "CPU Temp"), ("gpu", "GPU Temp"), ("ram", "RAM Temp"), ("storage", "Storage Temp")
+        ("cpu", "CPU Temp"), ("gpu", "GPU Temp"), ("ram", "RAM Temp"), ("storage", "Storage Temp"), ("health", "Drive Health")
     };
 
     /// <summary>The menu shown by the footer "+" button: lists every card type, dimming
