@@ -3,7 +3,7 @@
 ; Installs to the per-user LocalAppData (no admin needed to install).
 
 #define MyAppName    "Orion Monitor"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.4.1"
 #define MyAppPublisher "Orion Watches"
 #define MyAppExeName "OrionMonitor.exe"
 #ifndef MyAppSource
@@ -27,7 +27,7 @@ DefaultGroupName={#MyAppName}
 DisableDirPage=auto
 DisableProgramGroupPage=auto
 OutputDir=D:\AI projects\HwMonitor\installer
-OutputBaseFilename=OrionMonitorSetup
+OutputBaseFilename=OrionMonitorSetup-{#MyAppVersion}
 SetupIconFile=D:\AI projects\HwMonitor\orion.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -92,7 +92,15 @@ begin
                'CPU and memory temperatures stay unavailable until it is installed.',
                mbError, MB_OK)
       else if ResultCode <> 0 then
-        MsgBox('The PawnIO installer finished with an error (code ' + IntToStr(ResultCode) + ').', mbError, MB_OK)
+      begin
+        MsgBox('The PawnIO installer finished with an error (code ' + IntToStr(ResultCode) + ').', mbError, MB_OK);
+        if not MsgBox('CPU and memory temperatures will stay unavailable without the sensor driver.' #13#13 +
+                      'Try installing it again now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
+          Exit;
+        if Exec(ExpandConstant('{tmp}\PawnIO_setup-2.2.0.exe'), '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+          Exit;
+        MsgBox('You can install the sensor driver any time from github.com/namazso/PawnIO.Setup.', mbInformation, MB_OK);
+      end;
       // ResultCode 0 (driver installed) → continue silently.
     end;
   end;
