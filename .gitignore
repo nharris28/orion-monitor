@@ -14,8 +14,9 @@ fd_staging/
 binTest*/
 staging_deploy/
 
-# Installer build output (keep the .iss script, ignore the compiled setup exe)
-installer/
+# Installer build output (keep the .iss script and release notes, ignore compiled setup files)
+installer/*
+!installer/release-notes.md
 
 # Visual Studio / IDE per-user state
 *.user

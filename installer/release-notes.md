@@ -1,0 +1,73 @@
+## Orion Monitor 1.4.4
+
+**New Features**
+- "Check for Updates" now updates the app in place: it downloads the newest release directly from GitHub, shows live download progress, and launches the installer for you - no need to visit the repository page
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.4.4.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing.
+
+## Orion Monitor 1.4.3
+
+**New Features**
+- New Network card: a live upload/download traffic graph, color-coded up/down chevrons, link speed readout, and WiFi/Ethernet glyphs that glow to match the active connection type
+- Temperature unit setting: view all temperatures in Celsius, Fahrenheit, or Kelvin from the Options tab
+- "Start minimized to tray" option, plus a chevron button that collapses the menu bar for a clean, cards-only view
+- Graphs now auto-scale so small fluctuations stay visible
+
+**Fixes**
+- Fixed a rendering bug where the bottom half of glowing glyphs (such as the Ethernet jack) drew in a lighter color and heavier line weight
+- Updated the RAM, SSD, GPU, WiFi, and Ethernet glyph artwork for consistent line weight and color across all cards
+- Unified hover colors, button sizing, and glyph tinting across the app
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.4.3.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing.
+
+## Orion Monitor 1.4.2
+
+**Fixes**
+- The app now checks for the small sensor driver (PawnIO) every time it starts and offers to install it on the spot if it's missing - the official driver installer is built into the app, so nothing extra needs to be downloaded
+- This is the fix for machines where CPU and memory temperatures showed as "-" (GPU and SSD temperatures already worked on those machines)
+- The sensor report (Options -> Diagnostics) now includes whether the sensor driver is installed, which makes remote troubleshooting instant
+
+**Download:** unzip `OrionMonitorSetup-1.4.2.zip` and run the installer. No admin needed to install; the app elevates at launch to read hardware sensors.
+
+## Orion Monitor 1.4.1
+
+**Fixes**
+- The installer now checks whether the small sensor driver (PawnIO) is installed on your PC and offers to install it if it's missing. Without this driver, CPU and memory temperatures show as "—" on some machines (GPU and SSD temperatures still work)
+- If the driver install fails or is skipped, the installer explains how to get it
+
+**Download:** unzip `OrionMonitorSetup-1.4.1.zip` and run the installer. No admin needed to install; the app elevates at launch to read hardware sensors.
+
+## Orion Monitor 1.4.0
+
+**New cards & layout**
+- New Drive Health card: live SSD health percentage (ring gauge), power-on hours, and power-cycle count
+- Add or remove cards: unlock the layout (padlock), press "+" to add any card - including duplicates - and press the round "X" on a card to remove it; the window resizes to fit
+- Drag cards to swap them between slots while unlocked
+
+**Fixes**
+- Ring gauges now sit perfectly centered under the temperature digits (the degree symbol was nudging them off-center)
+- Layout spacing and alignment tidy-ups across cards
+
+**Download:** unzip `OrionMonitorSetup-1.4.0.zip` and run the installer. No admin needed to install; the app elevates at launch to read hardware sensors.
+
+## Orion Monitor 1.3.0
+
+**What's new**
+- Options page reorganized into four tidy grouped cards (Temperature, Storage Graph, Diagnostics, App) in a 2x2 layout - easier to scan, and nothing clips even on small windows
+- New "Check for Updates" button (Options -> App card) - see at a glance whether a newer version is available on GitHub
+
+**Fixes**
+- Corner "breakout pixels" removed: the light-grey card border is now the final visual containment on every card, including the GPU and Storage cards
+
+**Download:** unzip `OrionMonitorSetup-1.3.0.zip` and run the installer. No admin needed to install; the app elevates at launch to read hardware sensors.
+
+## Orion Monitor 1.2.1
+
+**Stability & polish**
+- Fixed a latent crash hazard when resizing the window (font-cache hardening)
+- Guarded startup handling - closing the app during a background sensor retry no longer throws
+- Minor code cleanup (dead parameter removal)
+
+**Download:** unzip `OrionMonitorSetup-1.2.1.zip` and run the installer. No admin needed to install; the app elevates at launch to read hardware sensors.
