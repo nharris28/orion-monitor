@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Reflection;
 using System.Linq;
@@ -1070,22 +1070,75 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     /// <summary>
     /// "Check for updates": asks GitHub whether the latest release tag is newer than the
-    /// running app and shows the result on the hint line. The await resumes on the UI
-    /// thread (WinForms sync context), so no Invoke is needed; a guard flag ignores
-    /// repeated clicks while a check is in flight.
+    /// running app. When an update is available and the release carries a downloadable
+    /// installer, offers to download and run it locally (same MessageBox style as the
+    /// PawnIO driver offer). The await resumes on the UI thread (WinForms sync context),
+    /// so no Invoke is needed; a guard flag ignores repeated clicks while busy.
     /// </summary>
     private async void CheckForUpdates()
     {
         if (_checkingUpdates) return;
         _checkingUpdates = true;
-        _updateHint.Text = $"Checking GitHub for updates (running v{UpdateChecker.CurrentVersion()})\u2026";
+        _updateBtn.Enabled = false;
         try
         {
-            _updateHint.Text = await UpdateChecker.CheckAsync();
+            _updateHint.Text = $"Checking GitHub for updates (running v{UpdateChecker.CurrentVersion()})\u2026";
+            var result = await UpdateChecker.CheckAsync();
+            _updateHint.Text = result.Message;
+
+            if (result.Available && result.ZipUrl != null)
+            {
+                var answer = MessageBox.Show(
+                    result.Message + "\n\n" +
+                    "Download and install it now?\n" +
+                    "Orion Monitor will close itself while the installer runs, " +
+                    "then reopen from the updated copy.",
+                    "Update available",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+                if (answer == DialogResult.Yes)
+                    await InstallUpdateAsync(result.ZipUrl);
+            }
         }
         finally
         {
             _checkingUpdates = false;
+            _updateBtn.Enabled = true;
+        }
+    }
+
+    /// <summary>
+    /// Downloads the release .zip, extracts the setup exe, and launches it. Progress is
+    /// shown on the hint line. Settings are written to disk immediately on every change,
+    /// so the installer force-closing this process mid-flow loses nothing.
+    /// </summary>
+    private async Task InstallUpdateAsync(string zipUrl)
+    {
+        _updateBtn.Enabled = false;
+        try
+        {
+            _updateHint.Text = "Downloading update\u2026";
+            string zip = await UpdateChecker.DownloadZipAsync(
+                zipUrl,
+                new Progress<int>(p => _updateHint.Text = $"Downloading update\u2026 {p}%"),
+                System.Threading.CancellationToken.None);
+
+            _updateHint.Text = "Extracting installer\u2026";
+            await Task.Yield(); // let the hint repaint before the synchronous extract
+            string setup = UpdateChecker.ExtractInstaller(zip);
+            File.Delete(zip);
+
+            _updateHint.Text = "Starting installer \u2014 Orion Monitor will close now.";
+            await Task.Delay(400); // brief pause so the message is actually seen
+            UpdateChecker.LaunchInstaller(setup);
+
+            // The installer takes it from here (it closes running instances itself).
+            Environment.Exit(0);
+        }
+        catch (Exception ex)
+        {
+            _updateHint.Text = $"Update failed: {ex.Message} \u2014 you can still install manually from the GitHub Releases page.";
+            _updateBtn.Enabled = true;
         }
     }
 
