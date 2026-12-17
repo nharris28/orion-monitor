@@ -17,6 +17,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int RamGlyphW  = 40;  // RAM DIMM is a wide, short icon → wider box so it reads proportionate to the other glyphs
     internal const int DriveGlyphW = 54;  // SSD is a wide, short M.2 icon → wider box so it reads proportionate to the other glyphs
     internal const int GpuGlyphW  = 48;  // GPU (PCB + fan) is a wide, short icon → wider box so it reads proportionate and never clips
+    internal const int NetGlyphW  = 60;  // network card: WiFi + Ethernet glyph pair is two symbols side by side → widest glyph box
     internal const int BigTempTop = 46;  // large temperature label Y
     // Sub-labels: Sub1Top is the anchor Y for the first line. The box height and the
     // vertical pitch between lines are NOT fixed constants — they are derived at layout
@@ -63,6 +64,16 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         return (boxH, boxH + gap);
     }
 
+    /// <summary>
+    /// Height of a card's title band. The title font is scaled in points (so it grows with
+    /// the system DPI), while the old fixed 20px band did not — at 150%+ DPI the font was
+    /// taller than the band and descenders ("g", "y") hard-clipped. This helper is always at
+    /// least as tall as the font's real pixel height, so every card title (plain label or
+    /// picker) fits at any DPI and all cards align to the same band.
+    /// </summary>
+    internal static int TitleBandH(float s, Font titleFont) =>
+        Math.Max(CardScale.L(20, s), titleFont.Height + 2);
+
     internal static void PlaceRing(Control ring, Control tempLabel, Control bar, float scale = 1f)
     {
         int gap = CardScale.L(4, scale);
@@ -103,12 +114,12 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     /// size font, the label is pulled up toward the title and its font is shrunk to fit,
     /// so the ring below it keeps a real size instead of collapsing.
     /// </summary>
-    internal static void FitBigTemp(Label big, int titleBottom, int barTop, float s, int pad)
+    internal static void FitBigTemp(Label big, int titleBottom, int barTop, float s, int pad, bool reserveRing = true)
     {
         var f = ScaledFonts.Get(s);
         int gap = CardScale.L(4, s);
         int fontWant = f.Big.Height;
-        int ringWant = CardScale.L(RingSize, s);
+        int ringWant = reserveRing ? CardScale.L(RingSize, s) : 0;
         int fontFloor = CardScale.L(14, s);
 
         // Preferred Y; if the card is too short to fit font + ring below it, pull the
@@ -138,18 +149,19 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     }
 
     /// <summary>
-    /// Picks the largest sub-label font (0.5pt quantized steps) whose three-line stack
-    /// fits within availableH pixels, and returns the font together with the box height
+    /// Picks the largest sub-label font (0.5pt quantized steps) whose <paramref name="lines"/>-line
+    /// stack fits within availableH pixels, and returns the font together with the box height
     /// and line pitch used for the fit, so callers place the lines with the exact metrics
     /// that were solved. This is the single source of truth for the sub-label stack: the
-    /// font and the placement can never disagree, which is what keeps the third metric
-    /// line (volts/watts/amps) inside the card on wide-and-short cards.
+    /// font and the placement can never disagree, which is what keeps the metric lines
+    /// inside the card on wide-and-short cards.
     /// </summary>
-    internal static (Font font, int boxH, int pitch) FitSubStack(Font sub, int availableH)
+    internal static (Font font, int boxH, int pitch) FitSubStack(Font sub, int availableH, int lines = 3)
     {
+        int gaps = Math.Max(1, lines - 1);
         if (availableH <= 0) return (sub, 0, 0);
         var (boxH0, pitch0) = SubMetrics(null!, sub);
-        if (2 * pitch0 + boxH0 <= availableH) return (sub, boxH0, pitch0);
+        if (gaps * pitch0 + boxH0 <= availableH) return (sub, boxH0, pitch0);
 
         // Step the font down in 0.5pt increments until the stack truly fits.
         float startPt = (float)Math.Floor(sub.SizeInPoints * 2f) / 2f;
@@ -157,7 +169,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         {
             var f = ScaledFonts.SubAtPt(sub, pt);
             var (b, p) = SubMetrics(null!, f);
-            if (2 * p + b <= availableH) return (f, b, p);
+            if (gaps * p + b <= availableH) return (f, b, p);
         }
 
         // Emergency compression: even the 4pt stack does not fit (extremely short card).
@@ -165,7 +177,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         // spilling past its edge. Lines nearly touch, but nothing is ever clipped.
         var fMin = ScaledFonts.SubAtPt(sub, 4f);
         var (bMin, pMin) = SubMetrics(null!, fMin);
-        int tightPitch = Math.Min(pMin, Math.Max(0, (availableH - bMin) / 2));
+        int tightPitch = Math.Min(pMin, Math.Max(0, (availableH - bMin) / gaps));
         return (fMin, bMin, tightPitch);
     }
 
@@ -185,18 +197,23 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         var f = ScaledFonts.Get(s);
 
         title.Font = f.Title;
-        title.Location = new Point(pad, CardScale.L(TitleTop, s));
-
         int gw = CardScale.L(glyph.UnscaledBox.w, s);
         int gh = CardScale.L(glyph.UnscaledBox.h, s);
-        // Shift the glyph left when the in-card remove (X) button is visible so the two never overlap.
-        int inset = card is CardPanel cp ? cp.GlyphRightInset : 0;
+        // Fixed band, text vertically centred on the band's midline: every card title sits
+        // at the same vertical position at any DPI, and the band is never shorter than the
+        // font so descenders ("g", "y") can never clip. The band is opaque and WinForms
+        // paints earlier-added controls IN FRONT of later ones, so its width must stop
+        // before the glyph box — otherwise it covers the glyph completely (this is how
+        // the CPU/RAM glyphs disappeared when the band became full-width).
+        int titleW = Math.Max(80, cw - pad * 2 - gw - CardScale.L(20, s));
+        title.Bounds = new Rectangle(pad, CardScale.L(TitleTop, s), titleW, UiLayout.TitleBandH(s, f.Title));
+
         glyph.Size = new Size(gw, gh);
-        glyph.Location = new Point(cw - gw - pad - inset, CardScale.L(GlyphTop, s));
+        glyph.Location = new Point(cw - gw - pad, CardScale.L(GlyphTop, s));
 
         int bh = CardScale.L(BarHeight, s);
         int barTop = ch - CardScale.L(8, s) - bh;
-        FitBigTemp(big, CardScale.L(TitleTop, s) + CardScale.L(20, s), barTop, s, pad);
+        FitBigTemp(big, CardScale.L(TitleTop, s) + UiLayout.TitleBandH(s, f.Title), barTop, s, pad);
 
         int subY = CardScale.L(Sub1Top, s);
         // Solve the font AND the placement metrics together so the three lines can never
@@ -219,6 +236,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int Margin  = 16;    // panel outer margin
     internal const int Gap     = 14;    // gap between cards
     internal const int HeaderH = 52;    // header height
+    internal const int CollapsedHeaderH = 24; // height of the header strip when collapsed (just the chevron button)
     internal const int FooterH = 34;    // footer height
 
     // ---- options panel buttons ----

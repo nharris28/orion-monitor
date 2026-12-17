@@ -49,7 +49,7 @@ internal sealed class GpuSelector : CardPanel
         _picker.Picked += OnPicked;
         Controls.Add(_picker);
 
-        _glyph = new Glyph { Kind = GlyphKind.Gpu, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), BackColor = Theme.Card, Location = new Point(100, UiLayout.GlyphTop) };
+        _glyph = new Glyph { Kind = GlyphKind.Gpu, Size = new Size(UiLayout.GpuGlyphW, UiLayout.GlyphSize), BackColor = Theme.Card, Location = new Point(100, UiLayout.GlyphTop) };
         Controls.Add(_glyph);
 
         _bar = new LoadBar { Height = UiLayout.BarHeight, Width = Width - 32, Location = new Point(UiLayout.Padding + 2, Height - UiLayout.BarBottom) };
@@ -78,7 +78,6 @@ internal sealed class GpuSelector : CardPanel
         Controls.Add(_amps);
 
         SizeChanged += (s, e) => Relayout();
-        GlyphInsetChanged += () => Relayout();
         Relayout();
     }
 
@@ -91,14 +90,14 @@ internal sealed class GpuSelector : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - CardScale.L(40, s)), CardScale.L(20, s));
+        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - CardScale.L(40, s)), UiLayout.TitleBandH(s, f.Title));
 
         // The GPU icon is wide (PCB + fan), so give it the same wide box the SSD uses rather
         // than a square — otherwise the wide art is width-clamped and its corner clips.
         int ggw = CardScale.L(UiLayout.GpuGlyphW, s);
         int ggh = CardScale.L(UiLayout.GlyphSize, s);
         _glyph.Size = new Size(ggw, ggh);
-        _glyph.Location = new Point(w - ggw - pad - GlyphRightInset, CardScale.L(UiLayout.GlyphTop, s));
+        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
 
         int bh = CardScale.L(UiLayout.BarHeight, s);
         int barTop = h - CardScale.L(8, s) - bh;

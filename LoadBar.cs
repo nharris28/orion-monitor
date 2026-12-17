@@ -126,6 +126,15 @@ internal sealed class LoadBar : Control
         return true;
     }
 
+    // Per-size render cache: the supersampled bitmap and both brushes are recreated
+    // only when the bar's SIZE changes, not on every paint. The old code allocated a
+    // fresh full-resolution bitmap plus two GDI brushes on every paint -- during the
+    // ease animation that was several hundred KB of garbage per frame.
+    private Bitmap? _bmp;
+    private int _bmpW, _bmpH;
+    private SolidBrush? _trackBrush;
+    private LinearGradientBrush? _gradBrush;
+
     protected override void OnPaint(PaintEventArgs e)
     {
         int w = Width, h = Height;
@@ -135,19 +144,18 @@ internal sealed class LoadBar : Control
         // Render at SS× resolution for symmetric, anti-aliased edges.
         int sw = Math.Max(1, (int)Math.Ceiling((double)w * SS));
         int sh = Math.Max(1, (int)Math.Ceiling((double)h * SS));
+        EnsureCache(sw, sh);
 
-        using var bmp = new Bitmap(sw, sh, PixelFormat.Format32bppArgb);
-        using (var sg = Graphics.FromImage(bmp))
+        using (var sg = Graphics.FromImage(_bmp!))
         {
             sg.SmoothingMode = SmoothingMode.AntiAlias;
-            sg.Clear(Color.Transparent);
+            sg.Clear(Color.Transparent); // reset the cached buffer in place -- no allocation
 
-            float swf = w * (float)SS;
-            float shf = h * (float)SS;
+            float swf = sw;
+            float shf = sh;
 
             // Full-width track (solid, position-independent brush).
-            using (var track = new SolidBrush(Color.FromArgb(0x24, 0x24, 0x24)))
-                FillCapsule(sg, track, swf, shf);
+            FillCapsule(sg, _trackBrush!, swf, shf);
 
             if (_display > 0.001)
             {
@@ -155,18 +163,46 @@ internal sealed class LoadBar : Control
 
                 // Gradient is defined over the FULL track width in supersampled space;
                 // the fill capsule reveals its left portion up to the current temperature.
-                using var gradBrush = new LinearGradientBrush(
-                    new RectangleF(0, 0, swf, shf),
-                    _heat[0], _heat[255], LinearGradientMode.Horizontal);
-                gradBrush.InterpolationColors = _blend;
-                FillCapsule(sg, gradBrush, fillWf, shf);
+                FillCapsule(sg, _gradBrush!, fillWf, shf);
             }
         }
 
         // Scale down with high-quality bicubic interpolation for a smooth, symmetric result.
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.DrawImage(bmp, 0, 0, w, h);
+        g.DrawImage(_bmp!, 0, 0, w, h);
+    }
+
+    /// <summary>(Re)creates the render cache when the bar's size changes. Brushes and
+    /// bitmap are keyed to the supersampled dimensions, so a window resize rebuilds
+    /// them once and steady-state paints allocate nothing.</summary>
+    private void EnsureCache(int sw, int sh)
+    {
+        if (_bmp != null && _bmpW == sw && _bmpH == sh) return;
+        _bmp?.Dispose();
+        _bmp = new Bitmap(sw, sh, PixelFormat.Format32bppArgb);
+        _bmpW = sw;
+        _bmpH = sh;
+        _trackBrush?.Dispose();
+        // Track uses the shared line colour so the empty part of every temperature
+        // bar matches the app's standard border grey instead of a one-off shade.
+        _trackBrush = new SolidBrush(Theme.Line);
+        _gradBrush?.Dispose();
+        _gradBrush = new LinearGradientBrush(
+            new RectangleF(0, 0, sw, sh),
+            _heat[0], _heat[255], LinearGradientMode.Horizontal)
+        { InterpolationColors = _blend };
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _bmp?.Dispose(); _bmp = null;
+            _trackBrush?.Dispose(); _trackBrush = null;
+            _gradBrush?.Dispose(); _gradBrush = null;
+        }
+        base.Dispose(disposing);
     }
 
     // Lifts a color's brightness to at least the given fraction (HLS lightness),

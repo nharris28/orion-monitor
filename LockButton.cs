@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -47,7 +47,7 @@ internal sealed class LockButton : Panel
 
         // We own the background (UserPaint + AllPaintingInWmPaint): paint the form
         // colour first so the control blends into the footer seamlessly.
-        using (var bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, ClientRectangle);
+        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         // All geometry lives in a 16x16 design space and scales with the control.
@@ -58,15 +58,10 @@ internal sealed class LockButton : Panel
         if (_hover)
         {
             using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            using (var hb = new SolidBrush(Color.FromArgb(0x1E, 0x1E, 0x1E))) g.FillPath(hb, hoverPath);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
         }
 
-        using var pen = new Pen(ink, 1.4f * s)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
+        var pen = Gfx.RoundPen(ink, 1.4f * s);
 
         // Shackle: closed = full top half seated on the body (both ends touch it);
         // open = the arc stops short on the right, leaving a gap so it reads as pried open.
@@ -80,7 +75,6 @@ internal sealed class LockButton : Panel
 
         // Keyhole dot, centred in the body.
         float kr = 0.9f * s;
-        using (var keyhole = new SolidBrush(ink))
-            g.FillEllipse(keyhole, cx - kr, 10.9f * s - kr, 2 * kr, 2 * kr);
+        g.FillEllipse(Gfx.Brush(ink), cx - kr, 10.9f * s - kr, 2 * kr, 2 * kr);
     }
 }

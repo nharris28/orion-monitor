@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -64,7 +64,7 @@ internal sealed class Glyph : Control
 
         float s = Width > 0 ? Width / Design : 1f;
         g.ScaleTransform(s, s);
-        using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        var pen = Gfx.CapPen(Theme.GlyphInk, 1.3f);
         if (Kind == GlyphKind.Cpu)
             DrawCpu(g, pen);
     }
@@ -96,7 +96,7 @@ internal sealed class Glyph : Control
         {
             // Defensive fallback: a simple card + fan centred in the box, so the
             // card never renders blank if the embedded image is ever unavailable.
-            using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            var pen = Gfx.CapPen(Theme.GlyphInk, 1.4f);
             float fh = boxH * 0.5f;
             float fw = Math.Min(boxW - Math.Max(6f, boxW * 0.16f), fh * 1.7f);
             g.DrawRectangle(pen, (boxW - fw) / 2f, (boxH - fh) / 2f, fw, fh);
@@ -141,7 +141,7 @@ internal sealed class Glyph : Control
         {
             // Defensive fallback: a simple wide RAM bar centred in the box, so the
             // card never renders blank if the embedded image is ever unavailable.
-            using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            var pen = Gfx.CapPen(Theme.GlyphInk, 1.4f);
             float fh = boxH * 0.5f;
             float fw = Math.Min(boxW - Math.Max(6f, boxW * 0.16f), fh * 2.4f);
             g.DrawRectangle(pen, (boxW - fw) / 2f, (boxH - fh) / 2f, fw, fh);
@@ -222,7 +222,7 @@ internal sealed class Glyph : Control
         {
             // Defensive fallback: a simple wide drive bar centred in the box, so the
             // card never renders blank if the embedded image is ever unavailable.
-            using var pen = new Pen(Color.FromArgb(0x8A, 0x8A, 0x8A), 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            var pen = Gfx.CapPen(Theme.GlyphInk, 1.4f);
             float fh = boxH * 0.5f;
             float fw = Math.Min(boxW - Math.Max(6f, boxW * 0.14f), fh * 3.0f);
             g.DrawRectangle(pen, (boxW - fw) / 2f, (boxH - fh) / 2f, fw, fh);

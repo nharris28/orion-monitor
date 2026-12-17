@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Reflection;
 using System.Linq;
 using System.Collections.Generic;
 using System.Windows.Forms;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using LibreHardwareMonitor.Hardware;
 
 namespace HwMonitor;
@@ -74,6 +75,8 @@ public sealed partial class MainForm : Form, IMessageFilter
     private Label _status = null!;
     private Panel _dot = null!;
     private Panel _headerLine = null!;
+    private ChevronCircleButton _chevronBtn = null!;
+    private bool _headerCollapsed; // true = header bar (tabs/status) hidden, just the chevron strip
 
     // cards: a dynamic set (at most one per type), built from the persisted card order.
     // Cards are added/removed at runtime via the footer "+" button and the in-card X.
@@ -90,7 +93,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     private Label _tabMonitor = null!, _tabOptions = null!;
     private Panel _tabIndicator = null!;
     private Panel _monitorPanel = null!, _optionsPanel = null!;
-    // Options tab: four grouped cards in a 2x2 grid (Temperature / Storage Graph /
+    // Options tab: four grouped cards in a 2x2 grid (Temperature / Activity Graphs /
     // Diagnostics / App). The cards own their titles; the fields below are the controls
     // inside them plus the hint lines that double as status text (e.g. _updateHint).
     private OptionCard[] _optionCards = null!;
@@ -105,6 +108,9 @@ public sealed partial class MainForm : Form, IMessageFilter
     private SegButton _restoreBtn = null!;
     private Label _updateHint = null!;
     private SegButton _updateBtn = null!;
+    private Label _startupHint = null!, _trayHint = null!;
+    private SegButton _startupBtn = null!, _trayBtn = null!;
+    private NotifyIcon? _trayIcon;
     private bool _checkingUpdates;
     private bool _showMonitor = true;
     private Snapshot _lastSnap;
@@ -122,6 +128,13 @@ public sealed partial class MainForm : Form, IMessageFilter
         Settings.Load();
         Application.AddMessageFilter(this); // drag-to-swap filter must see all messages
         _cardOrder = Settings.GetCardOrder(); // validated list of the active card ids
+#if ORION_TEST
+        // QA hook: append extra card types for visual QA of cards not in the default layout
+        // (comma-separated ids, e.g. "net,health"). Test builds only; never affects releases.
+        var extraTestCards = Environment.GetEnvironmentVariable("ORION_TEST_EXTRA_CARDS");
+        if (!string.IsNullOrEmpty(extraTestCards))
+            _cardOrder = _cardOrder.Concat(extraTestCards.Split(',').Select(t => t.Trim()).Where(t => t.Length > 0 && CardTypes.Any(ct => ct.Id == t))).ToArray();
+#endif
         Text = "Orion Monitor";
         BackColor = Bg;
         ForeColor = Hi;
@@ -139,6 +152,14 @@ public sealed partial class MainForm : Form, IMessageFilter
         try { var appIcon = LoadIcon(); if (appIcon != null) Icon = appIcon; } catch { }
         BuildUi();
         ResizeForCardCount(); // shrink/grow the window to match the restored card count
+        SetupTrayIcon();      // system-tray icon: the anchor for "start minimized to tray"
+        if (Settings.GetStartMinimized())
+        {
+            // "Start minimized to tray": begin hidden. The sensor engine starts on the
+            // first real show (OnShown), so nothing is wasted while hidden; the tray's
+            // Open menu (or a double-click on the tray icon) brings the window back.
+            Load += (s, e) => Hide();
+        }
 #if ORION_TEST
         // QA harness hook: boot directly into move mode so the unlocked-state visuals
         // (X buttons, "+" button) can be captured without any user interaction.
@@ -161,7 +182,42 @@ public sealed partial class MainForm : Form, IMessageFilter
         try { _animTimer.Stop(); } catch { }
         try { _computer?.Close(); } catch { }   // releases WMI / NVML / native sensor handles
         _computer = null;
+        // Remove the tray icon so a stale ghost icon never lingers after exit.
+        try { _trayIcon?.Dispose(); } catch { }
+        _trayIcon = null;
         base.OnFormClosing(e);
+    }
+
+    // ---------------- system tray ----------------
+
+    /// <summary>Creates the tray icon that gives "start minimized to tray" somewhere to
+    /// hide and provides an always-available way back into the app (Open / Exit).
+    /// Disposed in OnFormClosing so no ghost icon survives the app.</summary>
+    private void SetupTrayIcon()
+    {
+        Icon? icon = null;
+        try { icon = LoadIcon(); } catch { }
+        _trayIcon = new NotifyIcon
+        {
+            Icon = icon ?? new Icon(SystemIcons.Application, SystemIcons.Application.Size),
+            Text = "Orion Monitor",
+            Visible = true
+        };
+        var menu = new ContextMenuStrip { BackColor = Theme.Card, ForeColor = Theme.Hi };
+        menu.Items.Add("Open Orion Monitor", null, (s, e) => ShowFromTray());
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Exit", null, (s, e) => { if (_trayIcon != null) _trayIcon.Visible = false; Close(); });
+        _trayIcon.ContextMenuStrip = menu;
+        _trayIcon.DoubleClick += (s, e) => ShowFromTray();
+    }
+
+    /// <summary>Brings the window back from the tray (Open menu or tray double-click).</summary>
+    private void ShowFromTray()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        BringToFront();
     }
 
     protected override void OnShown(EventArgs e) { if (!_pollSuspended) Task.Run(Start); }
@@ -174,7 +230,7 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        using var b = new SolidBrush(Bg);
+        var b = Gfx.Brush(Bg);
         e.Graphics.FillRectangle(b, ClientRectangle);
     }
 
@@ -621,6 +677,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
         foreach (var hc in FindCardPanels<HealthCard>("health")) hc.RefreshHealth();
+        foreach (var n in FindCardPanels<NetworkCard>("net")) n.RefreshNet();
 
         if (_recordLog) WriteSensorLine(s);
 
@@ -663,6 +720,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         });
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.DemoPopulate();
         foreach (var hc in FindCardPanels<HealthCard>("health")) hc.DemoPopulate();
+        foreach (var n in FindCardPanels<NetworkCard>("net")) n.DemoPopulate();
         foreach (var ce in FindCards("cpu")) if (ce.Title != null) ce.Title.Text = "Intel Core i7-14700K";
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.DemoPopulate();
         foreach (var re in FindCards("ram")) if (re.Title != null) re.Title.Text = "Samsung DDR5 \u00b7 32 GB";
@@ -688,6 +746,14 @@ public sealed partial class MainForm : Form, IMessageFilter
 
         _headerLine = new Panel { BackColor = Line, Height = 1 };
         Controls.Add(_headerLine);
+
+        // Chevron button (header, centred): collapses/expands the header bar. The
+        // collapsed state is persisted, so the app reopens however the user left it.
+        _headerCollapsed = Settings.GetHeaderCollapsed();
+        if (Environment.GetEnvironmentVariable("ORION_TEST_COLLAPSE") == "1") _headerCollapsed = true; // QA hook: boot collapsed for screenshot verification
+        _chevronBtn = new ChevronCircleButton(ToggleHeaderCollapse);
+        _chevronBtn.SetCollapsed(_headerCollapsed);
+        Controls.Add(_chevronBtn);
 
         // tabs (top-left of the header)
         _tabMonitor = MakeTab("Monitor", true, () => TabClicked(true));
@@ -737,7 +803,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Build at a representative size so right/bottom anchors compute correct offsets.
         var card = new CardPanel { Size = new Size(360, 210) };
 
-        titleL = new Label { Text = titleText, AutoSize = true, Font = new Font("Segoe UI", 8f), ForeColor = Lo, Location = new Point(UiLayout.Padding, UiLayout.TitleTop), BackColor = Card };
+        // Fixed-height title band (not AutoSize): ScaleCard centres the text on the band's
+        // midline so every card title sits at the same vertical position at any DPI, and the
+        // band is never shorter than the font (descenders can never clip at high DPI).
+        titleL = new Label { Text = titleText, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f), ForeColor = Lo, Location = new Point(UiLayout.Padding, UiLayout.TitleTop), BackColor = Card };
         var glyph = new Glyph { Kind = kind, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), Location = new Point(card.Width - UiLayout.GlyphSize - UiLayout.Padding, UiLayout.GlyphTop), BackColor = Card };
         big = new Label { Text = "–", AutoSize = true, Font = new Font(LightFace, 30f), ForeColor = Hi, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop), BackColor = Card };
         sub1 = MakeSubLabel(); sub1.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub1Top, card.Width - 28, UiLayout.SubHeight);
@@ -761,8 +830,6 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Scale the whole card interior (text, glyph, ring, bar) with its size on every resize.
         Panel cCard = card; Label cTitle = titleL, cBig = big, cS1 = sub1, cS2 = sub2, cS3 = sub3; Glyph cGlyph = glyph; LoadBar cBar = bar;
         card.SizeChanged += (s, e) => UiLayout.ScaleCard(cCard, cTitle, cGlyph, cBig, cS1, cS2, cS3, cBar, ringRef);
-        // Selector cards may shift the glyph left when the title row grows (see GlyphRightInset).
-        card.GlyphInsetChanged += () => UiLayout.ScaleCard(cCard, cTitle, cGlyph, cBig, cS1, cS2, cS3, cBar, ringRef);
         UiLayout.ScaleCard(card, titleL, glyph, big, sub1, sub2, sub3, bar, ring);
 
         return card;
@@ -770,25 +837,50 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private static Label MakeSubLabel() => new() { Text = "", AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 9f), ForeColor = Md, BackColor = Card };
 
+    // Flips the header bar between expanded (tabs/status visible) and collapsed
+    // (just the thin strip with the chevron). The choice is persisted so the app
+    // reopens however the user left it. Cards reflow automatically because their
+    // bounds derive from the monitor panel, which is positioned below the header.
+    private void ToggleHeaderCollapse()
+    {
+        _headerCollapsed = !_headerCollapsed;
+        _chevronBtn.SetCollapsed(_headerCollapsed);
+        Settings.SetHeaderCollapsed(_headerCollapsed);
+        LayoutUi();
+    }
+
     private void LayoutUi()
     {
         if (_monitorPanel is null) return;
 
         int w = ClientSize.Width;
         int h = ClientSize.Height;
-        int headerH = UiLayout.HeaderH;
+        int headerH = _headerCollapsed ? UiLayout.CollapsedHeaderH : UiLayout.HeaderH;
 
-        // header
-        _dot.Location = new Point(w - 24, 23);
-        _status.Location = new Point(w - 34 - _status.PreferredWidth, 20);
-        _headerLine.Bounds = new Rectangle(0, headerH - 2, w, 1);
+        // header (hidden while collapsed; the chevron button stays visible)
+        bool hdr = !_headerCollapsed;
+        _dot.Visible = hdr;
+        _status.Visible = hdr;
+        _headerLine.Visible = hdr;
+        _tabMonitor.Visible = hdr;
+        _tabOptions.Visible = hdr;
+        _tabIndicator.Visible = hdr;
+        if (hdr)
+        {
+            _dot.Location = new Point(w - 24, 23);
+            _status.Location = new Point(w - 34 - _status.PreferredWidth, 20);
+            _headerLine.Bounds = new Rectangle(0, headerH - 2, w, 1);
 
-        // tabs (left) + active underline
-        int tx = UiLayout.Margin;
-        tx += PositionTab(_tabMonitor, tx);
-        tx += PositionTab(_tabOptions, tx);
-        Label active = _showMonitor ? _tabMonitor : _tabOptions;
-        _tabIndicator.Bounds = new Rectangle(active.Left, active.Bottom + 1, Math.Max(active.Width, 8), 2);
+            // tabs (left) + active underline
+            int tx = UiLayout.Margin;
+            tx += PositionTab(_tabMonitor, tx);
+            tx += PositionTab(_tabOptions, tx);
+            Label active = _showMonitor ? _tabMonitor : _tabOptions;
+            _tabIndicator.Bounds = new Rectangle(active.Left, active.Bottom + 1, Math.Max(active.Width, 8), 2);
+        }
+
+        // chevron button: centred horizontally on the header strip in both states
+        _chevronBtn.Bounds = new Rectangle((w - _chevronBtn.Width) / 2, (headerH - _chevronBtn.Height) / 2, _chevronBtn.Width, _chevronBtn.Height);
 
         // the two swappable panels
         _monitorPanel.Bounds = new Rectangle(0, headerH, w, h - headerH);
@@ -887,9 +979,9 @@ public sealed partial class MainForm : Form, IMessageFilter
         cardTemp.AddRow(_tempHint);
         cardTemp.AddRow(_unitC, _unitF, _unitK);
 
-        // ---- Storage Graph ----
-        var cardStorage = new OptionCard { Title = "Storage Graph" };
-        _storageHint = MakeHint("Time window shown on the drive's graph.");
+        // ---- Activity Graphs ----
+        var cardStorage = new OptionCard { Title = "Activity Graphs" };
+        _storageHint = MakeHint("Time window shown on the drive and network graphs.");
         _win10 = new SegButton("10s", () => SetIoWindow(10)) { Surface = Card };
         _win30 = new SegButton("30s", () => SetIoWindow(30)) { Surface = Card };
         _win60 = new SegButton("60s", () => SetIoWindow(60)) { Surface = Card };
@@ -917,10 +1009,18 @@ public sealed partial class MainForm : Form, IMessageFilter
 
         // ---- App ----
         var cardApp = new OptionCard { Title = "App" };
+        _startupHint = MakeHint("Launches with Windows (may ask permission at sign-in).");
+        _startupBtn = new SegButton("Run at Startup", ToggleRunAtStartup) { Surface = Card };
+        _trayHint = MakeHint("Begin hidden in the system tray instead of on the taskbar.");
+        _trayBtn = new SegButton("Start Minimized to Tray", ToggleStartMinimized) { Surface = Card };
         _defaultsHint = MakeHint("Resets custom names, units, and the graph window.");
         _restoreBtn = new SegButton("Restore Defaults", RestoreDefaults) { Surface = Card };
         _updateHint = MakeHint("Checks GitHub for the latest released version.");
         _updateBtn = new SegButton("Check for Updates", CheckForUpdates) { Surface = Card };
+        cardApp.AddRow(_startupHint);
+        cardApp.AddRow(_startupBtn);
+        cardApp.AddRow(_trayHint);
+        cardApp.AddRow(_trayBtn);
         cardApp.AddRow(_defaultsHint);
         cardApp.AddRow(_restoreBtn);
         cardApp.AddRow(_updateHint);
@@ -929,9 +1029,33 @@ public sealed partial class MainForm : Form, IMessageFilter
         _optionCards = new[] { cardTemp, cardStorage, cardDiag, cardApp };
         foreach (var card in _optionCards) _optionsPanel.Controls.Add(card);
 
+        // Adopt the persisted temperature unit BEFORE painting the unit buttons, so the
+        // app reopens in the unit the user last chose (this used to reset to C every launch).
+        _tempUnit = Settings.GetTempUnit() switch { "F" => TempUnit.F, "K" => TempUnit.K, _ => TempUnit.C };
         UpdateUnitSelection();
         // Reflect the persisted graph window; SetIoWindow skips the disk write if unchanged.
         SetIoWindow(Settings.GetIoWindow());
+        // Reflect the persisted launch preferences. "Run at Startup" reads the actual
+        // registry state, so the button always shows what Windows will really do.
+        _startupBtn.SetSelected(StartupEntry.IsEnabled());
+        _trayBtn.SetSelected(Settings.GetStartMinimized());
+    }
+
+    // ---- App-card launch toggles ----
+
+    private void ToggleRunAtStartup()
+    {
+        // Apply returns the real registry state after the write, so the button can never
+        // drift out of sync with what Windows actually has configured.
+        bool enabled = StartupEntry.Apply(!StartupEntry.IsEnabled());
+        _startupBtn.SetSelected(enabled);
+    }
+
+    private void ToggleStartMinimized()
+    {
+        bool next = !Settings.GetStartMinimized();
+        Settings.SetStartMinimized(next);
+        _trayBtn.SetSelected(next);
     }
 
     /// <summary>Small dim hint line used inside the option cards (single line, card-coloured).</summary>
@@ -1048,6 +1172,20 @@ public sealed partial class MainForm : Form, IMessageFilter
             sb.AppendLine();
         }
 
+        // Network adapter snapshot: which adapter the app considers active, its link speed,
+        // connectivity state, and per-adapter byte counters. OS-level, so it works on any
+        // system without extra drivers — useful when diagnosing a missing/glowing glyph.
+        try
+        {
+            sb.Append(NetworkCard.DescribeNetwork());
+            sb.AppendLine();
+        }
+        catch
+        {
+            sb.AppendLine("(Network diagnostic unavailable)");
+            sb.AppendLine();
+        }
+
         // Prefer the Desktop (easiest for a non-technical user to find and share); fall back
         // to %TEMP% if the Desktop path is unavailable.
         string target = string.Empty;
@@ -1128,13 +1266,13 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     /// <summary>
     /// "Restore Defaults" action: after a confirmation, resets every user customization
-    /// (custom card names, temperature unit, storage graph window, record log) back to the
+    /// (custom card names, temperature unit, activity graph window, record log) back to the
     /// built-in defaults and refreshes the whole UI to match.
     /// </summary>
     private void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, and storage graph window to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, activity graph window, and launch options to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 
@@ -1148,7 +1286,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Reflect the defaults in the in-memory UI state so the app matches immediately.
         _tempUnit = TempUnit.C;
         UpdateUnitSelection();
-        SetIoWindow(30); // re-selects the 30s button + refreshes the chart; the settings write is a no-op (already 30)
+        SetIoWindow(300); // refreshes the charts and re-selects the matching preset (300 s is the default, so no preset button lights up; the custom input shows it)
         if (_recordLog)
         {
             _recordLog = false;
@@ -1160,6 +1298,10 @@ public sealed partial class MainForm : Form, IMessageFilter
             _dragLogEnabled = false;
             _dragLogBtn.SetSelected(false);
         }
+        // Launch options: ResetToDefaults removes the registry Run entry and clears the
+        // start-minimized flag, so the buttons simply reflect "off".
+        _startupBtn.SetSelected(false);
+        _trayBtn.SetSelected(false);
 
         // Snap card titles back to their hardware names and refresh the GPU/storage dropdowns.
         SetFooter();
@@ -1199,6 +1341,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     {
         if (_tempUnit == u) { UpdateUnitSelection(); return; }
         _tempUnit = u;
+        Settings.SetTempUnit(u.ToString()); // persist the user's choice across launches
         UpdateUnitSelection();
         if (_hasSnap) Apply(_lastSnap);
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
@@ -1214,6 +1357,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         _win60.SetSelected(seconds == 60);
         if (_winCustomInput != null) _winCustomInput.Value = seconds;
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.SetGraphWindow(seconds);
+        foreach (var n in FindCardPanels<NetworkCard>("net")) n.SetGraphWindow(seconds);
         Settings.SetIoWindow(seconds);
     }
 
@@ -1243,6 +1387,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         "gpu" => CreateSelectorCard(new GpuSelector(), "gpu"),
         "storage" => CreateSelectorCard(new DriveSelector(), "storage"),
         "health" => CreateSelectorCard(new HealthCard(), "health"),
+        "net" => CreateSelectorCard(new NetworkCard(), "net"),
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown card id")
     };
 
@@ -1282,6 +1427,8 @@ public sealed partial class MainForm : Form, IMessageFilter
                 entry.Ring = hc.GetRing(); // no temperature bar — the health ring is this card's gauge
                 hc.Populate();
                 break;
+            case NetworkCard:
+                break; // no bar or ring — the network card paints its own glyph, metrics, and graph
         }
         return entry;
     }
@@ -1376,64 +1523,81 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private static readonly (string Id, string Label)[] CardTypes =
     {
-        ("cpu", "CPU Temp"), ("gpu", "GPU Temp"), ("ram", "RAM Temp"), ("storage", "Storage Temp"), ("health", "Drive Health")
+        ("cpu", "CPU Temp"), ("gpu", "GPU Temp"), ("ram", "RAM Temp"), ("storage", "Storage Temp"), ("health", "Drive Health"), ("net", "Network")
     };
 
     /// <summary>The menu shown by the footer "+" button: lists every card type, dimming
     /// the ones already on screen. Only reachable while the app is unlocked.</summary>
+    private Form? _addMenuForm;
+
+    /// <summary>QA hook: the live add-card menu form, or null when closed.</summary>
+    internal Form? AddMenuFormForTest => _addMenuForm;
+
+    /// <summary>QA hook: opens the add-card menu on demand (must be unlocked).</summary>
+    internal void OpenAddCardMenuForTest() => ShowAddCardMenu();
+
     private void ShowAddCardMenu()
     {
         if (_addMenuOpen || !_moveMode) return;
         _addMenuOpen = true;
         try
         {
+            // ONE rounded surface, same pattern as CardPanel: the form's own Region is the
+            // curved boundary, and a 1px Line-coloured border is painted along the same path
+            // in the form's Paint handler. No square inner layers, so the curved corner is
+            // the final visual containment at every corner.
+            var face = Color.FromArgb(0x24, 0x24, 0x24);
             var form = new Form
             {
                 FormBorderStyle = FormBorderStyle.None,
                 StartPosition = FormStartPosition.Manual,
                 ShowInTaskbar = false,
                 TopMost = true,
-                BackColor = Color.FromArgb(0x24, 0x24, 0x24),
-                Size = new Size(168, CardTypes.Length * 30 + 2)
+                BackColor = face,
+                Size = new Size(176, CardTypes.Length * 30 + 4)
             };
-            var border = new Panel { Dock = DockStyle.Fill, BackColor = Line, Padding = new Padding(1) };
-            var inner = new FlowLayoutPanel
+            var regionRect = new Rectangle(Point.Empty, form.Size);
+            regionRect.Inflate(2, 2); // slightly larger than the painted shape, so the AA edge isn't hard-clipped
+            using (var path = CardPanel.RoundedRect(regionRect, UiLayout.CardRadius + 2f))
+                form.Region = new Region(path);
+            form.Paint += (s, e) =>
             {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = false,
-                BackColor = Color.FromArgb(0x24, 0x24, 0x24),
-                Padding = new Padding(0),
-                Margin = new Padding(0)
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                var b = form.ClientRectangle;
+                b.Inflate(-1, -1);
+                using var path = CardPanel.RoundedRect(b, UiLayout.CardRadius);
+                var pen = Gfx.Pen(Line, 1f);
+                e.Graphics.DrawPath(pen, path);
             };
-            border.Controls.Add(inner);
-            form.Controls.Add(border);
+            _addMenuForm = form;
 
             bool closed = false;
             Action close = () => { if (!closed) { closed = true; form.Close(); } };
+            form.FormClosed += (s, e) => _addMenuForm = null;
             form.Deactivate += (s, e) => close();
             form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) close(); };
 
-            foreach (var (id, label) in CardTypes)
+            for (int i = 0; i < CardTypes.Length; i++)
             {
-                // Every type is always clickable — duplicates are allowed.
+                var (id, label) = CardTypes[i];
+                // Every type is always clickable — duplicates are allowed. Items are inset 2px
+                // so the painted border line stays visible around the whole list.
                 var item = new Label
                 {
                     Text = label,
                     AutoSize = false,
-                    Size = new Size(166, 30),
+                    Bounds = new Rectangle(2, 2 + i * 30, form.Width - 4, 30),
                     TextAlign = ContentAlignment.MiddleLeft,
-                    Padding = new Padding(12, 0, 0, 0),
+                    Padding = new Padding(10, 0, 0, 0),
                     Font = new Font("Segoe UI", 9f),
                     ForeColor = Theme.Hi,
-                    BackColor = Color.FromArgb(0x24, 0x24, 0x24),
+                    BackColor = face,
                     Cursor = Cursors.Hand
                 };
-                item.MouseEnter += (s, e) => item.BackColor = Color.FromArgb(0x2E, 0x2E, 0x2E);
-                item.MouseLeave += (s, e) => item.BackColor = Color.FromArgb(0x24, 0x24, 0x24);
+                item.MouseEnter += (s, e) => item.BackColor = Theme.Hover;
+                item.MouseLeave += (s, e) => item.BackColor = face;
                 item.Click += (s, e) => { AddCard(id); close(); };
-                inner.Controls.Add(item);
+                form.Controls.Add(item);
             }
 
             // Position: right edge aligned under the "+" button, opening downward; flips

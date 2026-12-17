@@ -65,7 +65,7 @@ internal sealed class PlusButton : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        using (var bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, ClientRectangle);
+        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         float s = Math.Min(Width, Height) / 16f;
@@ -74,15 +74,10 @@ internal sealed class PlusButton : Panel
         if (_hover && _active)
         {
             using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            using (var hb = new SolidBrush(Color.FromArgb(0x1E, 0x1E, 0x1E))) g.FillPath(hb, hoverPath);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
         }
 
-        using var pen = new Pen(ink, 1.4f * s)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
+        var pen = Gfx.RoundPen(ink, 1.4f * s);
 
         // Plus sign: two crossing strokes centred in the design space.
         g.DrawLine(pen, 8f * s, 4f * s, 8f * s, 12f * s);
@@ -114,10 +109,21 @@ internal sealed class CloseCircleButton : Panel
         MouseLeave += (s, e) => { _hover = false; Invalidate(); };
     }
 
+    /// <summary>Pin the control at its design size (26x26 physical px). WinForms
+    /// DPI auto-scaling would otherwise apply different factors depending on when
+    /// the control is created (boot vs. runtime "+" menu), producing X buttons of
+    /// mixed sizes on screen. The glyph is drawn from Width/Height in OnPaint, so
+    /// a fixed size also keeps the hit target identical on every card.</summary>
+    protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
+    {
+        // Intentionally no-op: keep the deterministic design size.
+        Size = new Size(26, 26);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        using (var bg = new SolidBrush(Theme.Card)) g.FillRectangle(bg, ClientRectangle);
+        g.FillRectangle(Gfx.Brush(Theme.Card), ClientRectangle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         float s = Math.Min(Width, Height) / 16f;
@@ -126,15 +132,10 @@ internal sealed class CloseCircleButton : Panel
         if (_hover)
         {
             using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            using (var hb = new SolidBrush(Color.FromArgb(0x26, 0x26, 0x26))) g.FillPath(hb, hoverPath);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
         }
 
-        using var pen = new Pen(ink, 1.2f * s)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
+        var pen = Gfx.RoundPen(ink, 1.4f * s);
 
         // Circle centred in the design space, with an X inscribed inside it.
         float r = 5.2f * s;
@@ -142,5 +143,78 @@ internal sealed class CloseCircleButton : Panel
         float a = 2.1f * s;
         g.DrawLine(pen, 8f * s - a, 8f * s - a, 8f * s + a, 8f * s + a);
         g.DrawLine(pen, 8f * s + a, 8f * s - a, 8f * s - a, 8f * s + a);
+    }
+}
+
+/// <summary>
+/// A small circular chevron button centred on the header strip that collapses or
+/// expands the header bar (the monitor/options tabs). The chevron faces UP while
+/// the header is expanded and DOWN while it is collapsed, so it always points
+/// toward what a click will do next. Styled to match PlusButton/CloseCircleButton.
+/// </summary>
+internal sealed class ChevronCircleButton : Panel
+{
+    private readonly Action _onClick;
+    private bool _hover;
+    private bool _collapsed;
+
+    public ChevronCircleButton(Action onClick)
+    {
+        _onClick = onClick;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
+               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.Bg;
+        Cursor = Cursors.Hand;
+        Size = new Size(22, 22);
+
+        Click += (s, e) => _onClick();
+        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+    }
+
+    /// <summary>Flips the chevron: true = header collapsed (chevron faces down),
+    /// false = header expanded (chevron faces up). Repaints on change.</summary>
+    public void SetCollapsed(bool collapsed)
+    {
+        if (_collapsed == collapsed) return;
+        _collapsed = collapsed;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        float s = Math.Min(Width, Height) / 16f;
+        // Inactive ink matches the locked padlock / greyed "+" button (Theme.Lo);
+        // hover brightens it, same as the other footer buttons.
+        Color ink = _hover ? Theme.Hi : Theme.Lo;
+
+        if (_hover)
+        {
+            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), Math.Min(Width, Height) / 2f);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
+        }
+
+        var pen = Gfx.RoundPen(ink, 1.4f * s);
+
+        // Chevron: points up when expanded, down when collapsed. Spans the same
+        // width the circled version occupied, so it reads as the "same size" glyph.
+        float wing = 5.2f * s;   // half-width of the chevron
+        float tip = 3.0f * s;    // vertical distance from centre to the chevron tip
+        if (_collapsed)
+        {
+            // down: wings above, tip below centre
+            g.DrawLine(pen, 8f * s - wing, 8f * s - tip, 8f * s, 8f * s + tip);
+            g.DrawLine(pen, 8f * s, 8f * s + tip, 8f * s + wing, 8f * s - tip);
+        }
+        else
+        {
+            // up: wings below, tip above centre
+            g.DrawLine(pen, 8f * s - wing, 8f * s + tip, 8f * s, 8f * s - tip);
+            g.DrawLine(pen, 8f * s, 8f * s - tip, 8f * s + wing, 8f * s + tip);
+        }
     }
 }

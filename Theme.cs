@@ -15,6 +15,14 @@ internal static class Theme
     internal static readonly Color Md   = Color.FromArgb(0xA8, 0xA8, 0xA8);
     internal static readonly Color Lo   = Color.FromArgb(0x6E, 0x6E, 0x6E);
     internal static readonly Color Ok   = Color.FromArgb(0x4A, 0x4A, 0x4A);
+    // ONE hover grey for every interactive chip in the app (icon buttons, padlock,
+    // option SegButtons, popup menu items). Previously three shades drifted in;
+    // they now share this single token so hovers always look identical.
+    internal static readonly Color Hover = Color.FromArgb(0x2E, 0x2E, 0x2E);
+    // The "inactive glyph" ink shared by EVERY glyph in the app (CPU pen, the embedded
+    // RAM/GPU/SSD icon tints, and the network WiFi/Ethernet glyphs). One token so the
+    // dormant glyphs can never drift to a different shade again.
+    internal static readonly Color GlyphInk = Color.FromArgb(0x8A, 0x8A, 0x8A);
 
     internal static readonly FontFamily LightFace = new("Segoe UI Light");
 }

@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -25,19 +25,6 @@ internal class CardPanel : Panel
 
     private bool _moveMode;
     private bool _dropTarget;
-    private int _glyphRightInset;
-
-    /// <summary>Fired when <see cref="GlyphRightInset"/> changes so the owner can
-    /// reposition the top-right glyph.</summary>
-    public event Action? GlyphInsetChanged;
-
-    /// <summary>Extra pixels to shift the card's top-right glyph left, used to make
-    /// room for the in-card remove (X) button while move mode is on.</summary>
-    public int GlyphRightInset
-    {
-        get => _glyphRightInset;
-        set { if (_glyphRightInset != value) { _glyphRightInset = value; GlyphInsetChanged?.Invoke(); Invalidate(); } }
-    }
 
     /// <summary>When true the border is drawn in the mid grey to signal the card can be
     /// dragged to another slot (move mode). Setting it repaints the border.</summary>
@@ -69,7 +56,12 @@ internal class CardPanel : Panel
         var rect = ClientRectangle;
         rect.Inflate(2, 2);
         using var path = RoundedRect(rect, UiLayout.CardRadius + 2f);
+        // Dispose the PREVIOUS region: Control.Region does not dispose the value it
+        // replaces, and UpdateRegion runs on every size change during a resize --
+        // leaking one GDI region handle per resize step otherwise.
+        var old = Region;
         Region = new Region(path);
+        old?.Dispose();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -83,11 +75,11 @@ internal class CardPanel : Panel
         var bounds = ClientRectangle;
         bounds.Inflate(-1, -1);
         using var path = RoundedRect(bounds, UiLayout.CardRadius);
-        using (var b = new SolidBrush(Theme.Card)) g.FillPath(b, path);
+        g.FillPath(Gfx.Brush(Theme.Card), path);
         // In move mode the border brightens to show the card is draggable; the current
         // drop target of an in-flight drag gets the brightest border.
         Color border = _dropTarget ? Theme.Hi : (_moveMode ? Theme.Md : Theme.Line);
-        using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
+        g.DrawPath(Gfx.Pen(border, 1f), path);
     }
 
     internal static GraphicsPath RoundedRect(Rectangle bounds, float radius)

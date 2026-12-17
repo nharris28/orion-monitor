@@ -17,8 +17,8 @@ internal sealed class DriveSelector : CardPanel
     private LoadBar _bar = null!;
     private UsageRing _ring = null!;
     private IoGraph _graph = null!;
-    private Panel _readDot = null!;
-    private Panel _writeDot = null!;
+    private LegendDot _readDot = null!;
+    private LegendDot _writeDot = null!;
     private readonly List<IHardware> _drives = new();
 
     public TitleDropdown Picker => _picker;
@@ -52,7 +52,7 @@ internal sealed class DriveSelector : CardPanel
         _picker.Picked += OnPicked;
         Controls.Add(_picker);
 
-        _glyph = new Glyph { Kind = GlyphKind.Drive, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), BackColor = Theme.Card, Location = new Point(100, UiLayout.GlyphTop) };
+        _glyph = new Glyph { Kind = GlyphKind.Drive, Size = new Size(UiLayout.DriveGlyphW, UiLayout.GlyphSize), BackColor = Theme.Card, Location = new Point(100, UiLayout.GlyphTop) };
         Controls.Add(_glyph);
 
         // Bottom bar, created exactly like the other cards so it resizes identically.
@@ -86,25 +86,15 @@ internal sealed class DriveSelector : CardPanel
 
         // Colored legend dots (read = cyan, write = amber) — placed just left of the
         // "read"/"write" words in AlignDots. Added last + brought to front so they sit on top.
-        _readDot = MakeDot(IoGraph.ReadColor);
-        _writeDot = MakeDot(IoGraph.WriteColor);
+        _readDot = new LegendDot(IoGraph.ReadColor);
+        _writeDot = new LegendDot(IoGraph.WriteColor);
         Controls.Add(_readDot);
         Controls.Add(_writeDot);
         _readDot.BringToFront();
         _writeDot.BringToFront();
 
         SizeChanged += (s, e) => Relayout();
-        GlyphInsetChanged += () => Relayout();
         Relayout();
-    }
-
-    private static Panel MakeDot(Color c)
-    {
-        var p = new Panel { BackColor = c, Size = new Size(7, 7) };
-        using var path = new System.Drawing.Drawing2D.GraphicsPath();
-        path.AddEllipse(0, 0, 7, 7);
-        p.Region = new System.Drawing.Region(path);
-        return p;
     }
 
     private void Relayout()
@@ -116,12 +106,12 @@ internal sealed class DriveSelector : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.DriveGlyphW, s) - CardScale.L(40, s)), CardScale.L(20, s));
+        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.DriveGlyphW, s) - CardScale.L(40, s)), UiLayout.TitleBandH(s, f.Title));
 
         int ggw = CardScale.L(UiLayout.DriveGlyphW, s);
         int ggh = CardScale.L(UiLayout.GlyphSize, s);
         _glyph.Size = new Size(ggw, ggh);
-        _glyph.Location = new Point(w - ggw - pad - GlyphRightInset, CardScale.L(UiLayout.GlyphTop, s));
+        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
 
         // Bottom bar, sized exactly like the other cards so its height matches at every DPI
         // (previously it kept a fixed 12px anchor and looked thinner than the CPU/RAM/GPU bars).

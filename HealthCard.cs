@@ -14,9 +14,8 @@ internal sealed class HealthCard : CardPanel
 {
     private TitleDropdown _picker = null!;
     private Glyph _glyph = null!;
-    private Label _big = null!;
     private Label _caption = null!;
-    private Label _sub = null!;
+    private SpacedLabel _sub = null!;
     private UsageRing _ring = null!;
     private readonly List<PhysicalDrive> _drives = new();
     private int _subY, _subPad; // cached from Relayout so UpdateInfo can reposition after text changes
@@ -35,9 +34,6 @@ internal sealed class HealthCard : CardPanel
         _glyph = new Glyph { Kind = GlyphKind.Drive, Size = new Size(UiLayout.DriveGlyphW, UiLayout.GlyphSize), BackColor = Theme.Card, Location = new Point(100, UiLayout.GlyphTop) };
         Controls.Add(_glyph);
 
-        _big = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, 30f), ForeColor = Theme.Hi, BackColor = Theme.Card, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop) };
-        Controls.Add(_big);
-
         // "Drive Health" caption: sits directly above the hero gauge, centred on the
         // gauge's centre line so the gauge reads as centred beneath the text (the same
         // rule every other card follows for its ring).
@@ -45,7 +41,7 @@ internal sealed class HealthCard : CardPanel
         Controls.Add(_caption);
 
         // AutoSize (not a fixed box) so the detail lines always fit at any DPI scale.
-        _sub = new Label { Text = "", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };
+        _sub = new SpacedLabel { Text = "", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };
         Controls.Add(_sub);
 
         _ring = new UsageRing { Size = new Size(UiLayout.RingSize, UiLayout.RingSize), ColorFn = t => LoadBar.HeatColor(1f - t) };
@@ -53,7 +49,6 @@ internal sealed class HealthCard : CardPanel
         _ring.BringToFront();
 
         SizeChanged += (s, e) => Relayout();
-        GlyphInsetChanged += () => Relayout();
         Relayout();
     }
 
@@ -66,49 +61,65 @@ internal sealed class HealthCard : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.DriveGlyphW, s) - CardScale.L(40, s)), CardScale.L(20, s));
+        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.DriveGlyphW, s) - CardScale.L(40, s)), UiLayout.TitleBandH(s, f.Title));
 
         int ggw = CardScale.L(UiLayout.DriveGlyphW, s);
         int ggh = CardScale.L(UiLayout.GlyphSize, s);
         _glyph.Size = new Size(ggw, ggh);
-        _glyph.Location = new Point(w - ggw - pad - GlyphRightInset, CardScale.L(UiLayout.GlyphTop, s));
+        _glyph.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
 
-        // The health gauge IS the hero element on this card: the old big "98%" number is
-        // retired in favour of the large ring (the % still reads at the gauge's 6 o'clock
-        // break). The ring fills the content area below the title, vertically centred.
-        _big.Visible = false;
-        int titleBottom = CardScale.L(UiLayout.TitleTop, s) + CardScale.L(20, s);
+        // The health gauge IS the hero element on this card: the large ring carries the
+        // % at the gauge's 6 o'clock break. The ring fills the content area below the
+        // title, vertically centred.
+        int titleBottom = CardScale.L(UiLayout.TitleTop, s) + UiLayout.TitleBandH(s, f.Title);
         int availTop = titleBottom + CardScale.L(4, s);
-        int availH = Math.Max(20, h - CardScale.L(8, s) - availTop);
+        int bottomPad = CardScale.L(8, s);
 
         // Reserve one caption line ("Drive Health") above the gauge, then give the
         // remainder to the hero ring. The caption is centred on the gauge's centre
         // line, so the gauge always sits centred directly beneath the text.
-        _caption.Font = new Font("Segoe UI", Math.Max(6f, 8f * s), FontStyle.Regular);
+        // Use the cached font pool instead of allocating a new Font per Relayout: this
+        // fires on every SizeChanged during a window resize, and undisposed Fonts churn
+        // GDI handles. SubAtPt quantizes to 0.5pt steps and caches, so resizing is free.
+        _caption.Font = ScaledFonts.SubAtPt(_caption.Font, Math.Max(6f, 8f * s));
         _caption.Size = new Size(0, _caption.PreferredHeight); // AutoSize refresh at the current font
         int capH = _caption.Height;
         int capGap = CardScale.L(2, s);
-        int ringAvail = Math.Max(20, availH - capH - capGap);
-        int ringSize = Math.Min(ringAvail, CardScale.L(UiLayout.RingSize, s) * 2); // hero gauge: up to 2x the standard ring
+        int ringSize = (int)Math.Min(Math.Max(20, h - bottomPad - availTop - capH - capGap), CardScale.L(UiLayout.RingSize, s) * 2.4); // hero gauge: up to 2.4x the standard ring (+20% per user request)
         ringSize = Math.Max(20, Math.Min(ringSize, w - pad * 2));
         _ring.Size = new Size(ringSize, ringSize);
+
+        // Detail lines (power on / cycles / writes) sit top-right, under the glyph —
+        // mirroring the storage card's read/write block position so the two cards read
+        // as a pair. Sub font shrinks only if the lines would overflow the card's
+        // bottom edge (FitSubStack solves the true constraint, so nothing can spill
+        // past the card boundary).
+        int subY = CardScale.L(UiLayout.GlyphTop + UiLayout.GlyphSize + 4, s);
+        _sub.Font = UiLayout.FitSubStack(f.Sub, h - subY - bottomPad).font;
+        _sub.ExtraLineSpacing = CardScale.L(3, s); // slight extra breathing room between the three detail lines (user request)
+        _sub.Size = new Size(0, _sub.PreferredHeight); // AutoSize refresh at the chosen font
+        int subH = _sub.Height;
+
+        // Visual balance: the grid gives the last row's cards the leftover pixels, so
+        // the natural content often ends well above the card's bottom edge. Split that
+        // slack in half — half above the body, half as bottom padding — so the body
+        // (caption, ring, detail lines) reads as evenly filled, not top-heavy with a
+        // dead band at the bottom.
+        int naturalBottom = Math.Max(availTop + capH + capGap + ringSize, subY + subH);
+        int surplus = Math.Max(0, h - bottomPad - naturalBottom);
+        int shift = surplus - surplus / 4; // bias the slack downward: only a quarter stays as bottom padding
+
         int ringX = pad;
-        int top = availTop + capH + capGap + Math.Max(0, (ringAvail - ringSize) / 2);
-        _ring.Location = new Point(ringX, Math.Max(0, top));
+        _ring.Location = new Point(ringX, availTop + capH + capGap + shift);
         _ring.BringToFront();
 
         // Centre the caption horizontally on the gauge's centre line; clamp so it can
         // never spill past the card's right edge on very narrow cards.
         _caption.Location = new Point(
             Math.Min(Math.Max(0, ringX + (ringSize - _caption.Width) / 2), Math.Max(0, w - _caption.Width)),
-            availTop);
+            availTop + shift);
 
-        // Detail lines sit top-right, under the glyph — mirroring the storage card's
-        // read/write block position so the two cards read as a pair. Sub font shrinks
-        // only if the lines would overflow the card's bottom edge (FitSubStack solves
-        // the true constraint, so nothing can spill past the card boundary).
-        _sub.Font = UiLayout.FitSubStack(f.Sub, h - _sub.Top - CardScale.L(8, s)).font;
-        _subY = CardScale.L(UiLayout.GlyphTop + UiLayout.GlyphSize + 4, s);
+        _subY = subY + shift;
         _subPad = pad;
         PositionSub();
     }
@@ -211,7 +222,6 @@ internal sealed class HealthCard : CardPanel
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _drives.Count)
         {
-            _big.Text = "–";
             _sub.Text = "";
             PositionSub();
             _ring.Value = 0;
@@ -223,14 +233,12 @@ internal sealed class HealthCard : CardPanel
 
         if (!h.SmartSupported)
         {
-            _big.Text = "n/a";
             _sub.Text = "no SMART data";
             PositionSub();
             _ring.Value = 0;
             return;
         }
 
-        _big.Text = h.HealthPercent is int p ? $"{p}%" : "n/a";
         var parts = new List<string>();
         if (h.PowerOnHours is long poh) parts.Add($"power on   {poh:N0} h");
         if (h.PowerCycles is long cyc) parts.Add($"cycles   {cyc:N0}");
@@ -238,5 +246,38 @@ internal sealed class HealthCard : CardPanel
         _sub.Text = parts.Count > 0 ? string.Join("\n", parts) : "";
         PositionSub();
         _ring.Value = h.HealthPercent is int hp2 ? (float)Math.Clamp(hp2 / 100.0, 0.0, 1.0) : 0f;
+    }
+
+    /// <summary>Label variant that renders multi-line text with extra pixels between
+    /// lines. WinForms Label has no line-spacing knob in .NET 8, so this draws each line
+    /// itself with TextRenderer; the AutoSize metrics are extended to match so nothing
+    /// clips and the base right-alignment measurement (PreferredWidth) still works.</summary>
+    private sealed class SpacedLabel : Label
+    {
+        /// <summary>Extra pixels inserted between rendered lines.</summary>
+        public int ExtraLineSpacing { get; set; }
+
+        protected override void OnPaint(PaintEventArgs pe)
+        {
+            var g = pe.Graphics;
+            g.Clear(BackColor);
+            if (string.IsNullOrEmpty(Text)) return;
+            var lines = Text.Replace("\r\n", "\n").Split('\n');
+            int lineH = TextRenderer.MeasureText("Ag", Font, Size.Empty, TextFormatFlags.NoPadding).Height;
+            int y = 0;
+            foreach (var line in lines)
+            {
+                if (line.Length > 0)
+                    TextRenderer.DrawText(g, line, Font, new Point(0, y), ForeColor, BackColor, TextFormatFlags.NoPadding);
+                y += lineH + ExtraLineSpacing;
+            }
+        }
+
+        public override Size GetPreferredSize(Size proposedSize)
+        {
+            var s = base.GetPreferredSize(proposedSize);
+            int extraLines = string.IsNullOrEmpty(Text) ? 0 : Text.Split('\n').Length - 1;
+            return new Size(s.Width, s.Height + extraLines * Math.Max(0, ExtraLineSpacing));
+        }
     }
 }

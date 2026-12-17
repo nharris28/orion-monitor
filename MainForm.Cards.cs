@@ -57,6 +57,10 @@ public sealed partial class MainForm
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "orion_drag.log"), DateTime.Now.ToString("HH:mm:ss") + "  " + msg + "\n"); } catch { }
     }
 
+    /// <summary>QA-harness entry point: enables move mode so the per-card X buttons render
+    /// for off-screen pixel verification (used by the --qa-move flag).</summary>
+    public void QaToggleMoveMode() => ToggleMoveMode();
+
     private void ToggleMoveMode()
     {
         DragLog("ToggleMoveMode -> " + (!_moveMode ? "ON" : "OFF"));
@@ -82,8 +86,6 @@ public sealed partial class MainForm
             e.Panel.MoveMode = _moveMode;
             e.Panel.Cursor = _moveMode ? Cursors.SizeAll : Cursors.Default;
             if (e.CloseBtn != null) e.CloseBtn.Visible = showX;
-            // Shift the top-right glyph left by the width of the X button so the two never overlap.
-            e.Panel.GlyphRightInset = showX && e.CloseBtn != null ? e.CloseBtn.Width + 4 : 0;
         }
     }
 

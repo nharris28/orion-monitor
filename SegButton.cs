@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -66,17 +66,15 @@ internal sealed class SegButton : Panel
 
         // We own the background (AllPaintingInWmPaint), so paint the form colour first;
         // this is what shows through the rounded corners.
-        using (var bg = new SolidBrush(Surface)) g.FillRectangle(bg, ClientRectangle);
+        g.FillRectangle(Gfx.Brush(Surface), ClientRectangle);
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fill = _selected ? Color.FromArgb(0x24, 0x24, 0x24) : (_hover ? Color.FromArgb(0x1E, 0x1E, 0x1E) : Surface);
+        Color fill = _selected ? Color.FromArgb(0x24, 0x24, 0x24) : (_hover ? Theme.Hover : Surface);
         Color pen  = _selected ? Theme.Lo : Theme.Line;
         using (var path = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 8f))
         {
-            using var b = new SolidBrush(fill);
-            g.FillPath(b, path);
-            using var p = new Pen(pen);
-            g.DrawPath(p, path);
+            g.FillPath(Gfx.Brush(fill), path);
+            g.DrawPath(Gfx.Pen(pen, 1f), path);
         }
 
         // Centre the label text exactly within the button (both axes), DPI-aware.

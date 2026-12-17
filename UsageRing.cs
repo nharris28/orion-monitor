@@ -1,3 +1,4 @@
+﻿using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -78,36 +79,43 @@ internal sealed class UsageRing : Control
         var rect = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
 
         // Background track (270° arc, subtle grey)
-        using (var trackPen = new Pen(Theme.Line, thickness)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round
-        })
-        {
-            g.DrawArc(trackPen, rect, ArcStart, ArcSweep);
-        }
+        g.DrawArc(Gfx.CapPen(Theme.Line, thickness), rect, ArcStart, ArcSweep);
 
         // Filled arc (heat-colored, rounded ends) — sweeps from left to right
         if (_display > 0.005f)
         {
             Color fill = ColorFn?.Invoke(_display) ?? LoadBar.HeatColor(_display);
-            using var arcPen = new Pen(fill, thickness)
-            {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round
-            };
             float sweep = _display * ArcSweep;
-            g.DrawArc(arcPen, rect, ArcStart, sweep);
+            g.DrawArc(Gfx.CapPen(fill, thickness), rect, ArcStart, sweep);
         }
 
         // Percentage text centered in the gap (6 o'clock position, below the arc)
         string text = $"{(int)Math.Round(_display * 100f)}%";
         float fontSize = Math.Max(9f, gaugeSize * 0.19f);
-        using var font = new Font("Segoe UI", fontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Theme.Hi);
-        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        var font = BoldTextFont(fontSize);
+        var brush = Gfx.Brush(Theme.Hi);
+        var sf = Gfx.CenterFormat;
         // Position text in the bottom strip (the gap area)
         var textRect = new RectangleF(0, gaugeH - textStrip, w, textStrip + 2);
         g.DrawString(text, font, brush, textRect, sf);
+    }
+
+    // ---- % text font cache ----------------------------------------------------
+    // The ring repaints every animation tick; building a Font per paint churns GDI+
+    // font handles. Cache one bold font per pixel size instead. Same non-disposing
+    // eviction policy as CardScale's caches: live paints may still hold evicted fonts,
+    // so we just drop the reference and let the GC/finalizer reclaim the handle.
+    private static readonly Dictionary<int, Font> _textFontCache = new();
+
+    private static Font BoldTextFont(float px)
+    {
+        int key = Math.Max(1, (int)Math.Round(px));
+        if (!_textFontCache.TryGetValue(key, out var f))
+        {
+            f = new Font("Segoe UI", key, FontStyle.Bold, GraphicsUnit.Pixel);
+            _textFontCache[key] = f;
+            if (_textFontCache.Count > 8) _textFontCache.Clear();
+        }
+        return f;
     }
 }

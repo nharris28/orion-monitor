@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -104,11 +104,11 @@ internal sealed class TitleDropdown : Control
         string text = _selected >= 0 ? _items[_selected] : "select…";
         var r = new Rectangle(0, 0, ClientSize.Width - 16, ClientSize.Height);
         TextRenderer.DrawText(e.Graphics, text, Font, r, ForeColor,
-            TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
         // a small downward caret on the right so the title reads as a menu
         int cx = ClientSize.Width - 11, cy = ClientSize.Height / 2;
-        using var pen = new Pen(ForeColor, 1.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        var pen = Gfx.RoundPen(ForeColor, 1.3f);
         e.Graphics.DrawLines(pen, new[] { new Point(cx - 3, cy - 2), new Point(cx, cy + 2), new Point(cx + 3, cy - 2) });
     }
 
@@ -204,11 +204,11 @@ internal sealed class TitleDropdown : Control
         if (e.Index < 0 || e.Index >= _items.Count) return;
         bool active = e.State.HasFlag(DrawItemState.Selected);
         bool current = e.Index == _selected;
-        using (var bg = new SolidBrush(active ? Color.FromArgb(0x33, 0x33, 0x33) : Color.FromArgb(0x24, 0x24, 0x24)))
+        var bg = Gfx.Brush(active ? Color.FromArgb(0x33, 0x33, 0x33) : Color.FromArgb(0x24, 0x24, 0x24));
             e.Graphics.FillRectangle(bg, e.Bounds);
         if (current)
         {
-            using var bar = new SolidBrush(Theme.Hi);
+            var bar = Gfx.Brush(Theme.Hi);
             e.Graphics.FillRectangle(bar, e.Bounds.Left, e.Bounds.Top, 2, e.Bounds.Height);
         }
         Color text = current ? Theme.Hi : Theme.Md;

@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -160,8 +160,8 @@ internal sealed class WindowInput : Panel
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var path = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 8f))
         {
-            using (var b = new SolidBrush(_surface)) g.FillPath(b, path);
-            using (var p = new Pen(_focused ? Theme.Lo : Theme.Line)) g.DrawPath(p, path);
+            g.FillPath(Gfx.Brush(_surface), path);
+            g.DrawPath(Gfx.Pen(_focused ? Theme.Lo : Theme.Line, 1f), path);
         }
     }
 }

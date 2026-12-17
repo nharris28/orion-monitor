@@ -10,8 +10,8 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         // Single pass over the arguments; each flag may carry one optional value.
-        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false, smartProbe = false;
-        string? dumpMemPath = null, renderPath = null, renderPopupPath = null, renderDialogPath = null, renderShotPath = null, renderShotOptsPath = null, shotLocPath = null, shotOptsLocPath = null;
+        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false, smartProbe = false, renderAddMenu = false, qaMove = false;
+        string? dumpMemPath = null, renderPath = null, renderPopupPath = null, renderDialogPath = null, renderShotPath = null, renderShotOptsPath = null, shotLocPath = null, shotOptsLocPath = null, renderAddMenuPath = null;
         int renderShotW = 0, renderShotH = 0, shotLocX = 0, shotLocY = 0, shotOptsLocX = 0, shotOptsLocY = 0;
         for (int i = 0; i < args.Length; i++)
         {
@@ -77,7 +77,21 @@ internal static class Program
                 renderDialog = true;
                 if (i + 1 < args.Length) renderDialogPath = args[i + 1];
             }
+            else if (args[i].Equals("--render-addmenu", StringComparison.OrdinalIgnoreCase))
+            {
+                renderAddMenu = true;
+                if (i + 1 < args.Length) renderAddMenuPath = args[i + 1];
+            }
+            else if (args[i].Equals("--qa-move", StringComparison.OrdinalIgnoreCase))
+            {
+                qaMove = true; // enables move mode in the next render-shot variant, for QA of the per-card X buttons
+            }
         }
+
+        // QA harness outputs: ensure each requested output directory exists so a
+        // save can never crash with DirectoryNotFoundException (e.g. after a cleanup pass).
+        foreach (var qaPath in new[] { renderPath, renderShotPath, renderShotOptsPath, shotLocPath, shotOptsLocPath, renderPopupPath, renderDialogPath, renderAddMenuPath, dumpMemPath })
+            if (!string.IsNullOrEmpty(qaPath)) EnsureDir(qaPath);
 
         // Headless mode: print every discovered sensor once, then exit.
         if (dump)
@@ -116,6 +130,13 @@ internal static class Program
             return;
         }
 
+        // Open the add-card menu (needs ORION_TEST_UNLOCK=1) and capture it from the screen.
+        if (renderAddMenu && !string.IsNullOrEmpty(renderAddMenuPath))
+        {
+            RenderAddMenu(renderAddMenuPath);
+            return;
+        }
+
         if (renderDialog && !string.IsNullOrEmpty(renderDialogPath))
         {
             RenderDialog(renderDialogPath);
@@ -124,25 +145,25 @@ internal static class Program
 
         if (renderShot && !string.IsNullOrEmpty(renderShotPath))
         {
-            RenderShot(renderShotW, renderShotH, renderShotPath, options: false, x: 0, y: 0);
+            RenderShot(renderShotW, renderShotH, renderShotPath, options: false, x: 0, y: 0, moveMode: qaMove);
             return;
         }
 
         if (renderShotOpts && !string.IsNullOrEmpty(renderShotOptsPath))
         {
-            RenderShot(renderShotW, renderShotH, renderShotOptsPath, options: true, x: 0, y: 0);
+            RenderShot(renderShotW, renderShotH, renderShotOptsPath, options: true, x: 0, y: 0, moveMode: qaMove);
             return;
         }
 
         if (shotLoc && !string.IsNullOrEmpty(shotLocPath))
         {
-            RenderShot(renderShotW, renderShotH, shotLocPath, options: false, x: shotLocX, y: shotLocY);
+            RenderShot(renderShotW, renderShotH, shotLocPath, options: false, x: shotLocX, y: shotLocY, moveMode: qaMove);
             return;
         }
 
         if (shotOptsLoc && !string.IsNullOrEmpty(shotOptsLocPath))
         {
-            RenderShot(renderShotW, renderShotH, shotOptsLocPath, options: true, x: shotOptsLocX, y: shotOptsLocY);
+            RenderShot(renderShotW, renderShotH, shotOptsLocPath, options: true, x: shotOptsLocX, y: shotOptsLocY, moveMode: qaMove);
             return;
         }
 
@@ -284,13 +305,14 @@ internal static class Program
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetMonitorInfo(IntPtr h, ref MonInfo mi);
 
-    private static void RenderShot(int w, int h, string path, bool options, int x, int y)
+    private static void RenderShot(int w, int h, string path, bool options, int x, int y, bool moveMode = false)
     {
         var form = new MainForm { ShowInTaskbar = false, StartPosition = FormStartPosition.CenterScreen };
         form.SuspendPolling();
         form.ClientSize = new System.Drawing.Size(w, h);
         form.PreviewDemo();
         if (options) form.ShowOptionsTab();
+        if (moveMode) form.QaToggleMoveMode();
         form.Show();
         bool moveTo = (x != 0 || y != 0);
         bool moved = false;
@@ -325,6 +347,48 @@ internal static class Program
             g.CopyFromScreen(r.Location, System.Drawing.Point.Empty, r.Size);
             bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             System.Console.WriteLine($"shot {path} winRect={{L={r.Left},T={r.Top},W={r.Width},H={r.Height}}} clientSize={form.ClientSize} dpi={form.DeviceDpi}");
+            Application.Exit();
+        };
+        timer.Start();
+        Application.Run(form);
+    }
+
+    /// <summary>Creates the parent directory of a QA output path if missing,
+    /// so screenshot saves never throw DirectoryNotFoundException.</summary>
+    private static void EnsureDir(string file)
+    {
+        var dir = System.IO.Path.GetDirectoryName(file);
+        if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
+            System.IO.Directory.CreateDirectory(dir);
+    }
+
+    /// <summary>Boots the test app unlocked, lets the add-card menu auto-open
+    /// (ORION_TEST_MENU=1), then screen-captures just the menu popup for visual QA.</summary>
+    private static void RenderAddMenu(string path)
+    {
+        var form = new MainForm { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(300, 200) };
+        form.ClientSize = new System.Drawing.Size(560, 460);
+        form.PreviewDemo();
+        form.Show();
+        var timer = new System.Windows.Forms.Timer { Interval = 1200 };
+        timer.Tick += (s, e) =>
+        {
+            timer.Stop();
+            form.OpenAddCardMenuForTest();
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(350);
+            Application.DoEvents();
+            var menu = form.AddMenuFormForTest;
+            if (menu != null && !menu.IsDisposed)
+            {
+                var r = new System.Drawing.Rectangle(menu.Left - 10, menu.Top - 10, menu.Width + 20, menu.Height + 20);
+                using var bmp = new System.Drawing.Bitmap(r.Width, r.Height);
+                using var g = System.Drawing.Graphics.FromImage(bmp);
+                g.CopyFromScreen(r.Location, System.Drawing.Point.Empty, r.Size);
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                System.Console.WriteLine("rendered addmenu " + path);
+            }
+            else System.Console.WriteLine("add menu did not open");
             Application.Exit();
         };
         timer.Start();
