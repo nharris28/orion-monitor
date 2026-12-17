@@ -85,7 +85,7 @@ internal sealed class HealthCard : CardPanel
         _caption.Size = new Size(0, _caption.PreferredHeight); // AutoSize refresh at the current font
         int capH = _caption.Height;
         int capGap = CardScale.L(2, s);
-        int ringSize = (int)Math.Min(Math.Max(20, h - bottomPad - availTop - capH - capGap), CardScale.L(UiLayout.RingSize, s) * 2.4); // hero gauge: up to 2.4x the standard ring (+20% per user request)
+        int ringSize = (int)Math.Min(Math.Max(20, h - bottomPad - availTop - capH - capGap), CardScale.L(UiLayout.RingSizeStorage, s) * 2.4); // hero gauge: up to 2.4x the storage ring size (drive gauges excluded from the +5% bump)
         ringSize = Math.Max(20, Math.Min(ringSize, w - pad * 2));
         _ring.Size = new Size(ringSize, ringSize);
 

@@ -632,10 +632,9 @@ public sealed partial class MainForm : Form, IMessageFilter
             || n.Contains("critical");
     }
 
-    /// <summary>Re-centres a basic card's usage ring under its big temperature label.
-    /// The label is AutoSize, so its width changes whenever the temperature text changes
-    /// ("–" → "52°" → "5°"); without this call the ring would stay centred on the stale
-    /// text width and drift off the number's centre line as the reading changes.</summary>
+    /// <summary>Re-anchors a basic card's usage ring under its big temperature label.
+    /// The ring's X is fixed at the card padding so it never shifts as the reading's
+    /// digit width changes; this call only re-derives its Y/size from the live layout.</summary>
     private static void RepositionCardRing(CardEntry ce)
     {
         if (ce.Panel is null || ce.Big is null || ce.Bar is null || ce.Ring is null) return;

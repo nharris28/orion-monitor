@@ -122,10 +122,8 @@ internal sealed class GpuSelector : CardPanel
 
         _bar.Bounds = new Rectangle(pad + 2, barTop, w - (pad + 2) * 2, bh);
 
-        // Ring positioned directly below the temperature number, centred on the number's
-        // centre line; Y is derived from the label's real height so it never overlaps at
-        // any DPI. Re-run on every data tick via RepositionRing, since the AutoSize label
-        // changes width as the reading changes.
+        // Ring sits directly below the temperature number at a FIXED position (card padding);
+        // Y is derived from the label's real height so it never overlaps at any DPI.
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, s);
     }
 
@@ -184,9 +182,8 @@ internal sealed class GpuSelector : CardPanel
         UpdateInfo();
     }
 
-    /// <summary>Re-centres the usage ring under the big temperature label. The label is
-    /// AutoSize, so its width changes whenever the temperature text changes; without this
-    /// the ring stays centred on the stale text width and drifts off the number.</summary>
+    /// <summary>Re-anchors the usage ring under the big temperature label (fixed X at the
+    /// card padding, so it never shifts as the reading changes).</summary>
     private void RepositionRing() => UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
 
     public void UpdateInfo()

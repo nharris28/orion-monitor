@@ -1,3 +1,12 @@
+## Orion Monitor 1.4.5
+
+**Fixes**
+- Usage ring gauges no longer shift sideways when the temperature reading changes - they now stay perfectly fixed in place on every card
+- The CPU, RAM, GPU, and storage gauge rings are now all the same size (5% larger), so the cards read as one consistent column
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.4.5.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing.
+
 ## Orion Monitor 1.4.4
 
 **New Features**

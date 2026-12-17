@@ -32,18 +32,20 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int SubHeight  = 26;  // initial default sub-label box height
     internal const int IoBlockHeight = 42; // storage read/write block: two right-aligned lines (read above, write below)
     internal const int RingTop    = 102; // usage ring Y — below the 30 pt temp text and sub-labels with clearance
-    internal const int RingSize   = 58;  // usage ring width/height — proportional to the temperature number
+    internal const int RingSize   = 61;  // usage ring width/height (CPU/RAM/GPU/storage temp cards) — +5% per user request
+    internal const int RingSizeStorage = 58; // Drive Health card hero gauge base size only (temp cards now all use RingSize)
     internal const int BarHeight  = 12;  // temperature bar height — tall enough that the pill end-caps render as clean, symmetric semicircles at every DPI
     // (kept as a fallback; live placement is done by PlaceRing below)
 
     internal const int BarBottom  = 20;  // distance from card bottom to the bar
     internal const float CardRadius = 12f; // card corner radius
 
-    // Places the usage ring directly below the temperature label, horizontally centered
-    // on the label's center line, sized to fit the gap between the label's real bottom
-    // edge and the bar's top edge.
+    // Places the usage ring directly below the temperature label at a FIXED horizontal
+    // position (the card's content padding), sized to fit the gap between the label's real
+    // bottom edge and the bar's top edge.
     // Deriving the position from the actual control heights (not fixed constants) keeps the
-    // ring unclipped and non-overlapping at every DPI scale and every card size.
+    // ring unclipped and non-overlapping at every DPI scale and every card size, while the
+    // fixed X means it never shifts as the reading's digit width changes.
     /// <summary>
     /// DPI-aware box height and line pitch for a sub-label of the given font.
     /// The font's real pixel height already reflects both the card scale (the font is
@@ -74,36 +76,21 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal static int TitleBandH(float s, Font titleFont) =>
         Math.Max(CardScale.L(20, s), titleFont.Height + 2);
 
-    internal static void PlaceRing(Control ring, Control tempLabel, Control bar, float scale = 1f)
+    internal static void PlaceRing(Control ring, Control tempLabel, Control bar, float scale = 1f, int baseSize = RingSize)
     {
         int gap = CardScale.L(4, scale);
         int top = tempLabel.Bottom + gap;
         int room = bar.Top - top - gap;
-        int maxSize = CardScale.L(RingSize, scale);
+        int maxSize = CardScale.L(baseSize, scale);
         int size = Math.Min(maxSize, Math.Max(20, room));
         ring.Size = new Size(size, size);
-        // Center the ring under the temperature number's center line (the placement rule
-        // from the user's red-ink annotations). The left clamp is a 2px margin rather than
-        // the card padding: when the temp number is narrower than the ring, a padding clamp
-        // would shove the ring to the card edge and break the center alignment; with this
-        // margin the ring can only bleed a couple of px into the padding, never past the
-        // card boundary, so the center line always matches the number's.
-        int minX = CardScale.L(2, scale);
+        // The ring's horizontal position is FIXED at the card's content padding: it never
+        // moves when the temperature reading changes. Centring it on the digits made the
+        // gauge slide sideways whenever the number's width changed (9° -> 52° -> –), which
+        // the user asked to eliminate. Left-anchoring to the padding also keeps every card's
+        // gauge at the same offset, so the row reads as a consistent column.
         int padX = CardScale.L(Padding, scale);
-        // Centre on the digits only, not the trailing degree symbol: the AutoSize label
-        // includes the ° glyph, which would visually shift the ring right of the number.
-        string t = tempLabel.Text ?? "";
-        int digits = 0;
-        while (digits < t.Length && (char.IsDigit(t[digits]) || (digits == 0 && t[digits] == '-'))) digits++;
-        int cx;
-        if (digits > 0)
-            cx = tempLabel.Left + TextRenderer.MeasureText(t.Substring(0, digits), tempLabel.Font).Width / 2;
-        else
-            cx = tempLabel.Left + tempLabel.Width / 2;
-        int x = cx - size / 2;
-        int maxX = (ring.Parent?.ClientSize.Width ?? int.MaxValue) - padX - size;
-        x = Math.Max(minX, Math.Min(x, maxX));
-        ring.Location = new Point(x, top);
+        ring.Location = new Point(padX, top);
         ring.BringToFront();
     }
 

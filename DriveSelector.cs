@@ -119,10 +119,9 @@ internal sealed class DriveSelector : CardPanel
         _bar.Bounds = new Rectangle(pad + 2, h - CardScale.L(8, s) - bh, w - (pad + 2) * 2, bh);
 
         UiLayout.FitBigTemp(_bigTemp, _picker.Bottom, _bar.Top, s, pad);
-        // Ring positioned directly below the temperature number, centered on the
-        // number's center line; derived from the label's real height so it never
-        // overlaps or clips at any DPI. Re-run on every data tick via RepositionRing
-        // below, since the AutoSize label changes width as the reading changes.
+        // Ring sits directly below the temperature number at a FIXED position (card padding);
+        // derived from the label's real height so it never overlaps or clips at any DPI.
+        // Uses the standard RingSize so it matches the CPU/RAM/GPU gauges exactly.
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, s);
 
         // _io is AutoSize + anchored Top|Right, so it tracks its right edge and fits any DPI automatically.
@@ -271,9 +270,8 @@ internal sealed class DriveSelector : CardPanel
         UpdateInfo();
     }
 
-    /// <summary>Re-centres the usage ring under the big temperature label. The label is
-    /// AutoSize, so its width changes whenever the temperature text changes; without this
-    /// the ring stays centred on the stale text width and drifts off the number.</summary>
+    /// <summary>Re-anchors the usage ring under the big temperature label (fixed X at the
+    /// card padding, so it never shifts as the reading changes).</summary>
     private void RepositionRing() => UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
 
     public void UpdateInfo()
