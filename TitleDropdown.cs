@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -130,7 +130,7 @@ internal sealed class TitleDropdown : Control
             StartPosition = FormStartPosition.Manual,
             ShowInTaskbar = false,
             TopMost = true,
-            BackColor = Color.FromArgb(0x24, 0x24, 0x24),
+            BackColor = Theme.Surface,
             Size = new Size(width, height)
         };
 
@@ -204,7 +204,7 @@ internal sealed class TitleDropdown : Control
         if (e.Index < 0 || e.Index >= _items.Count) return;
         bool active = e.State.HasFlag(DrawItemState.Selected);
         bool current = e.Index == _selected;
-        var bg = Gfx.Brush(active ? Color.FromArgb(0x33, 0x33, 0x33) : Color.FromArgb(0x24, 0x24, 0x24));
+        var bg = Gfx.Brush(active ? Theme.Hover : Theme.Surface);
             e.Graphics.FillRectangle(bg, e.Bounds);
         if (current)
         {

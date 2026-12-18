@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -69,7 +69,7 @@ internal sealed class SegButton : Panel
         g.FillRectangle(Gfx.Brush(Surface), ClientRectangle);
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fill = _selected ? Color.FromArgb(0x24, 0x24, 0x24) : (_hover ? Theme.Hover : Surface);
+        Color fill = _selected ? Theme.Surface : (_hover ? Theme.Hover : Surface);
         Color pen  = _selected ? Theme.Lo : Theme.Line;
         using (var path = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 8f))
         {

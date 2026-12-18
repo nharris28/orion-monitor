@@ -19,6 +19,12 @@ internal static class Theme
     // option SegButtons, popup menu items). Previously three shades drifted in;
     // they now share this single token so hovers always look identical.
     internal static readonly Color Hover = Color.FromArgb(0x2E, 0x2E, 0x2E);
+    // The "raised surface" grey shared by every elevated element: selected segment
+    // fills, core-strip tracks, dropdown faces, popup menu backgrounds. One token so
+    // these can never drift apart.
+    internal static readonly Color Surface = Color.FromArgb(0x24, 0x24, 0x24);
+    // The recessed grey used for text-input backgrounds (rename box, custom windows).
+    internal static readonly Color Input   = Color.FromArgb(0x1E, 0x1E, 0x1E);
     // The "inactive glyph" ink shared by EVERY glyph in the app (CPU pen, the embedded
     // RAM/GPU/SSD icon tints, and the network WiFi/Ethernet glyphs). One token so the
     // dormant glyphs can never drift to a different shade again.

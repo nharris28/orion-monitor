@@ -232,57 +232,86 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int BtnGap = 14;    // gap between buttons
 
     // ---- options panel: grouped 2x2 card layout ----
-    // The Options tab holds four grouped cards (OptionCard) arranged in a 2x2 grid:
-    //   0 Temperature | 1 Storage Graph
-    //   2 Diagnostics | 3 App
-    // Each card fills its grid cell and lays out its own rows at a scale chosen to fit
-    // that cell, so the tab always fills the window with no clipping at any size or DPI.
-    // The panel has AutoScroll OFF on purpose (see MainForm): the content is measured
-    // and scaled to fit on every resize, so scrollbars are never needed.
+    // The Settings window stacks grouped cards (OptionCard) vertically, one category at
+    // a time. Every category renders at ONE standard scale -- 1.0 at 96 DPI, growing
+    // proportionally with the window's DPI -- so buttons, hints and spacing are identical
+    // across sections (a standardized, professional look). A section taller than the
+    // window scrolls (the host panel's AutoScroll) instead of shrinking its controls.
     internal const int OptContentTop = 40;  // first content row Y inside a group card (below the title)
     internal const int OptRowGap     = 12; // vertical gap between rows (design space)
     internal const int OptBtnH       = 44; // button row height (design space)
     internal const int OptInputW     = 64; // custom value input width (design space)
 
-    /// <summary>
-    /// Positions the group cards in a 2x2 grid filling the panel and lays out each card's
-    /// interior. Card cells share the panel's Margin/Gap, mirroring the Monitor tab grid.
-    /// </summary>
-    internal static void ScaleOptionsCards(Panel panel, OptionCard[] cards)
+    /// <summary>Natural (design-space) content height of a group card: title band + every row.</summary>
+    private static int NaturalHeight(OptionCard card)
     {
-        if (panel is null || cards is null) return;
-        int pw = panel.ClientSize.Width, ph = panel.ClientSize.Height;
-        if (pw <= 0 || ph <= 0) return;
+        var f1 = OptionsFonts.Get(1f);
+        int h = OptContentTop;
+        foreach (var row in card.Rows)
+            h += (IsHintRow(row) ? f1.Hint.Height : OptBtnH) + OptRowGap;
+        return h;
+    }
+
+    /// <summary>
+    /// The standard scale for the Settings window: 1.0 at 96 DPI, growing proportionally
+    /// with the window's DPI. Used for EVERY category so all sections share identical
+    /// button, font and spacing sizes.
+    /// </summary>
+    private static float SettingsScale(Control host)
+    {
+        int dpi = host.DeviceDpi > 0 ? host.DeviceDpi : 96;
+        return Math.Clamp(dpi / 96f, 0.9f, 2.0f);
+    }
+
+    /// <summary>
+    /// Stacks the Settings window's group cards in a single vertical column at the one
+    /// standard scale. Bubble heights are their natural content height x the scale; a
+    /// category taller than the window scrolls (the host's AutoScroll) rather than
+    /// shrinking its controls, keeping button sizes uniform across every section.
+    /// </summary>
+    internal static void LayoutSettingsStack(Panel host, OptionCard[] cards)
+    {
+        if (host is null || cards is null || cards.Length == 0) return;
+        int hw = host.ClientSize.Width;
+        if (hw <= 0) return;
         int m = Margin, g = Gap;
-        int cw = (pw - 2 * m - g) / 2;
-        int ch = (ph - 2 * m - g) / 2;
-        if (cw < 120 || ch < 90) return; // window smaller than the minimum; keep the last good layout
+        float s = SettingsScale(host);
+
+        int cardW = Math.Max(60, hw - 2 * m);
+        int y = m;
         for (int i = 0; i < cards.Length; i++)
         {
-            cards[i].Bounds = new Rectangle(m + (i % 2) * (cw + g), m + (i / 2) * (ch + g), cw, ch);
-            LayoutOptionCard(cards[i]);
+            int h = Math.Max(24, (int)Math.Round(NaturalHeight(cards[i]) * s));
+            cards[i].Bounds = new Rectangle(m, y, cardW, h);
+            LayoutOptionCard(cards[i], s);
+            y += h + g;
         }
     }
 
     /// <summary>
-    /// Lays out one group card's rows inside it at the scale that fits the cell.
+    /// The client height needed to show an entire category stack with no scrolling,
+    /// at the host's standard scale (top and bottom margins included).
+    /// </summary>
+    internal static int DesiredStackHeight(Control host, OptionCard[] cards)
+    {
+        if (host is null || cards is null || cards.Length == 0) return 0;
+        float s = SettingsScale(host);
+        int total = Margin;
+        foreach (var card in cards)
+            total += Math.Max(24, (int)Math.Round(NaturalHeight(card) * s)) + Gap;
+        return total;
+    }
+
+    /// <summary>
+    /// Lays out one group card's rows inside it at the caller's standard scale.
     /// Hint-only rows stack single-line text; button rows share the row's width evenly
     /// (any <see cref="WindowInput"/> in the row gets its own fixed width).
     /// </summary>
-    private static void LayoutOptionCard(OptionCard card)
+    private static void LayoutOptionCard(OptionCard card, float s)
     {
-        int cw = card.ClientSize.Width, ch = card.ClientSize.Height;
-        if (cw <= 0 || ch <= 0) return;
-        var f1 = OptionsFonts.Get(1f);
+        int cw = card.ClientSize.Width;
+        if (cw <= 0) return;
         var rows = card.Rows;
-
-        // Measure the natural content height in design space (s = 1), then fit it to the
-        // cell. Fonts and spacing both scale linearly with s, so the fit is exact; the
-        // clamp keeps text legible even at extreme sizes.
-        int naturalH = OptContentTop;
-        foreach (var row in rows)
-            naturalH += (IsHintRow(row) ? f1.Hint.Height : OptBtnH) + OptRowGap;
-        float s = Math.Clamp((ch - 24) / (float)Math.Max(1, naturalH), 0.55f, 2.3f);
 
         var f = OptionsFonts.Get(s);
         int L(float v) => CardScale.L(v, s);

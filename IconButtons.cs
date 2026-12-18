@@ -23,6 +23,7 @@ internal sealed class CardEntry
     public Label? Sub3;
     public LoadBar? Bar;
     public UsageRing? Ring;
+    public CoreStrip? Strip;
 }
 
 /// <summary>
@@ -216,5 +217,70 @@ internal sealed class ChevronCircleButton : Panel
             g.DrawLine(pen, 8f * s - wing, 8f * s + tip, 8f * s, 8f * s - tip);
             g.DrawLine(pen, 8f * s, 8f * s - tip, 8f * s + wing, 8f * s + tip);
         }
+    }
+}
+
+/// <summary>
+/// A gear/cog icon button for the header bar (top-right corner). Opens the
+/// Settings window when clicked. Styled to match the other header icon buttons:
+/// self-painted, hover highlight, hand cursor.
+/// </summary>
+internal sealed class GearButton : Panel
+{
+    private readonly Action _onClick;
+    private bool _hover;
+
+    public GearButton(Action onClick)
+    {
+        _onClick = onClick;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
+               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.Bg;
+        Cursor = Cursors.Hand;
+        Size = new Size(28, 28);
+
+        Click += (s, e) => _onClick();
+        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        float s = Math.Min(Width, Height) / 16f;
+        Color ink = _hover ? Theme.Hi : Theme.Md;
+
+        if (_hover)
+        {
+            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
+        }
+
+        var pen = Gfx.RoundPen(ink, 1.5f * s);
+
+        // Gear: an outlined ring body with 8 stubby rounded teeth and a hollow
+        // center hole — the classic settings-glyph look.
+        float cx = 8f * s, cy = 8f * s;
+        float rBody = 3.3f * s;  // centerline radius of the ring body
+        float rTip  = 5.0f * s;  // tooth line end (the round pen cap rounds the tip)
+
+        // Ring body
+        g.DrawEllipse(pen, cx - rBody, cy - rBody, 2 * rBody, 2 * rBody);
+
+        // 8 teeth as short radial strokes; round caps make each read as a
+        // rounded nub merging seamlessly into the ring (same ink colour).
+        for (int i = 0; i < 8; i++)
+        {
+            double angle = i * Math.PI / 4.0 + Math.PI / 8.0;
+            float cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
+            g.DrawLine(pen, cx + cos * rBody, cy + sin * rBody, cx + cos * rTip, cy + sin * rTip);
+        }
+
+        // Hollow center hole (outline, not a filled dot)
+        float holeR = 1.2f * s;
+        g.DrawEllipse(pen, cx - holeR, cy - holeR, 2 * holeR, 2 * holeR);
     }
 }

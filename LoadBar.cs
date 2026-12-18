@@ -106,7 +106,7 @@ internal sealed class LoadBar : Control
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        BackColor = Color.FromArgb(0x1A, 0x1A, 0x1A);
+        BackColor = Theme.Card;
         Height = UiLayout.BarHeight;
     }
 

@@ -19,10 +19,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     private static readonly Color Hi = Theme.Hi;
     private static readonly Color Md = Theme.Md;
     private static readonly Color Lo = Theme.Lo;
-    private static readonly Color Ok = Theme.Ok;
     private static readonly FontFamily LightFace = Theme.LightFace;
-    private static readonly Font _tabFontReg = new("Segoe UI", 9.5f);
-    private static readonly Font _tabFontBold = new("Segoe UI", 9.5f, FontStyle.Bold);
 
     public enum TempUnit { C, F, K }
     private static TempUnit _tempUnit = TempUnit.C;
@@ -72,8 +69,6 @@ public sealed partial class MainForm : Form, IMessageFilter
         "Orion Monitor", "orion.log");
 
     // header
-    private Label _status = null!;
-    private Panel _dot = null!;
     private Panel _headerLine = null!;
     private ChevronCircleButton _chevronBtn = null!;
     private bool _headerCollapsed; // true = header bar (tabs/status) hidden, just the chevron strip
@@ -89,30 +84,15 @@ public sealed partial class MainForm : Form, IMessageFilter
     private Panel _footerLine = null!;
     private Label _footerLeft = null!;
 
-    // monitor / options tabs + panels
-    private Label _tabMonitor = null!, _tabOptions = null!;
-    private Panel _tabIndicator = null!;
-    private Panel _monitorPanel = null!, _optionsPanel = null!;
-    // Options tab: four grouped cards in a 2x2 grid (Temperature / Activity Graphs /
-    // Diagnostics / App). The cards own their titles; the fields below are the controls
-    // inside them plus the hint lines that double as status text (e.g. _updateHint).
-    private OptionCard[] _optionCards = null!;
-    private Label _tempHint = null!, _storageHint = null!;
-    private SegButton _unitC = null!, _unitF = null!, _unitK = null!;
-    private SegButton _win10 = null!, _win30 = null!, _win60 = null!;
-    private WindowInput _winCustomInput = null!;
-    private Label _winCustomHint = null!;
-    private Label _logHint = null!, _exportHint = null!, _dragLogHint = null!;
-    private SegButton _recordBtn = null!, _exportBtn = null!, _dragLogBtn = null!;
-    private Label _defaultsHint = null!;
-    private SegButton _restoreBtn = null!;
-    private Label _updateHint = null!;
-    private SegButton _updateBtn = null!;
-    private Label _startupHint = null!, _trayHint = null!;
-    private SegButton _startupBtn = null!, _trayBtn = null!;
+    // The monitor panel holds the sensor cards. All options now live in the separate
+    // Settings window (opened by the header gear button), so the in-form tab/panel
+    // fields are gone; these two remain to bridge that window.
+    private Panel _monitorPanel = null!;
+    private SettingsWindow? _settingsWindow;
+    private GearButton _gearBtn = null!;
     private NotifyIcon? _trayIcon;
+    private TempTrayIcon? _cpuTray, _gpuTray;
     private bool _checkingUpdates;
-    private bool _showMonitor = true;
     private Snapshot _lastSnap;
     private bool _hasSnap;
 
@@ -126,6 +106,9 @@ public sealed partial class MainForm : Form, IMessageFilter
     public MainForm()
     {
         Settings.Load();
+        // Adopt the persisted temperature unit BEFORE any card is painted, so the app
+        // reopens in the unit the user last chose (this used to reset to C every launch).
+        _tempUnit = Settings.GetTempUnit() switch { "F" => TempUnit.F, "K" => TempUnit.K, _ => TempUnit.C };
         Application.AddMessageFilter(this); // drag-to-swap filter must see all messages
         _cardOrder = Settings.GetCardOrder(); // validated list of the active card ids
 #if ORION_TEST
@@ -153,6 +136,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         BuildUi();
         ResizeForCardCount(); // shrink/grow the window to match the restored card count
         SetupTrayIcon();      // system-tray icon: the anchor for "start minimized to tray"
+        SetupTempTrayIcons(); // per-component tray icons showing live, heat-coloured temps
         if (Settings.GetStartMinimized())
         {
             // "Start minimized to tray": begin hidden. The sensor engine starts on the
@@ -160,6 +144,9 @@ public sealed partial class MainForm : Form, IMessageFilter
             // Open menu (or a double-click on the tray icon) brings the window back.
             Load += (s, e) => Hide();
         }
+        // "Always on top": the persisted preference is applied once here at startup;
+        // the Settings-window toggle flips TopMost live while the app runs.
+        TopMost = Settings.GetAlwaysOnTop();
 #if ORION_TEST
         // QA harness hook: boot directly into move mode so the unlocked-state visuals
         // (X buttons, "+" button) can be captured without any user interaction.
@@ -182,9 +169,16 @@ public sealed partial class MainForm : Form, IMessageFilter
         try { _animTimer.Stop(); } catch { }
         try { _computer?.Close(); } catch { }   // releases WMI / NVML / native sensor handles
         _computer = null;
-        // Remove the tray icon so a stale ghost icon never lingers after exit.
+        // Remove the tray icons so a stale ghost icon never lingers after exit.
         try { _trayIcon?.Dispose(); } catch { }
         _trayIcon = null;
+        try { _cpuTray?.Dispose(); } catch { }
+        try { _gpuTray?.Dispose(); } catch { }
+        _cpuTray = null;
+        _gpuTray = null;
+        // Close the Settings window (if open) so it can't outlive its owner form.
+        try { _settingsWindow?.Close(); } catch { }
+        _settingsWindow = null;
         base.OnFormClosing(e);
     }
 
@@ -209,6 +203,15 @@ public sealed partial class MainForm : Form, IMessageFilter
         menu.Items.Add("Exit", null, (s, e) => { if (_trayIcon != null) _trayIcon.Visible = false; Close(); });
         _trayIcon.ContextMenuStrip = menu;
         _trayIcon.DoubleClick += (s, e) => ShowFromTray();
+    }
+
+    /// <summary>Creates the CPU + GPU tray icons that show the live temperature beside
+    /// the component glyph, tinted with the same heat palette as the in-app temperature
+    /// bars. Both are disposed in OnFormClosing so no ghost icons survive the app.</summary>
+    private void SetupTempTrayIcons()
+    {
+        _cpuTray = new TempTrayIcon(GlyphKind.Cpu, "CPU", ShowFromTray);
+        _gpuTray = new TempTrayIcon(GlyphKind.Gpu, "GPU", ShowFromTray);
     }
 
     /// <summary>Brings the window back from the tray (Open menu or tray double-click).</summary>
@@ -310,6 +313,15 @@ public sealed partial class MainForm : Form, IMessageFilter
         string ram = RamName();
         foreach (var ce in FindCards("cpu"))
             if (ce.Title != null) ce.Title.Text = Settings.Get("cpu") is { Length: > 0 } cpuR ? cpuR : cpu;
+        foreach (var cc in FindCardPanels<CpuCoreCard>("cpucore"))
+        {
+            // The card composes its own title (hardware name + core count) in UpdateCores;
+            // a saved user rename replaces the whole title and disables auto-composition.
+            string? ccSaved = Settings.Get("cpucore");
+            cc.BaseTitle = cpu;
+            cc.UserRenamed = ccSaved is { Length: > 0 };
+            if (cc.UserRenamed) cc.TitleLabel.Text = ccSaved!;
+        }
         foreach (var re in FindCards("ram"))
             if (re.Title != null) re.Title.Text = Settings.Get("ram") is { Length: > 0 } ramR ? ramR : ram;
         int ssds = hw.Count(h => h.HardwareType == HardwareType.Storage);
@@ -424,25 +436,114 @@ public sealed partial class MainForm : Form, IMessageFilter
         Task.Run(Start);
     }
 
-    private void SetStatus(string text, bool ok)
-    {
-        _dot.BackColor = ok ? Ok : Lo;
-        // The status text is constant ("updated") across ticks, so the full LayoutUi() the
-        // old code ran here on every tick was pure waste. Reposition only when the text -- and
-        // therefore its width -- actually changes. Width changes are handled by OnSizeChanged.
-        if (_status.Text != text)
-        {
-            _status.Text = text;
-            int w = ClientSize.Width;
-            _status.Location = new Point(w - 34 - _status.PreferredWidth, 20);
-        }
-    }
+    // The header status text/square dot were removed with the settings restructure (the
+    // "updated" label was constant and added clutter). Call sites remain harmless no-ops.
+    private void SetStatus(string text, bool ok) { }
 
     public struct Snapshot
     {
         public double CpuTemp, CpuCoreMax, CpuCoreAvg, CpuVolt, CpuPower, CpuLoad, CpuCurrent;
         public int RamDimms;
         public double RamTempMax, RamLoad, RamGb;
+        // Per-core data for the CPU Core & Clock card. CoreLoads points at a form-owned
+        // reusable buffer — only the first CoreCount entries are valid, and the buffer is
+        // never resized or refilled until the next tick (the _busy guard serialises ticks).
+        public float[]? CoreLoads;
+        public int CoreCount;
+        public bool CoresHybrid;
+        public int CoreHybridP, CoreHybridE;
+        public double ClockMaxMHz, ClockPavgMHz, ClockEavgMHz, ClockAvgMHz; // MHz at the source; display divides by 1000
+        public int ClockCount;
+        public bool ClocksHybrid;
+    }
+
+    // ---- Per-core sample buffers (fixed capacity, grow-once, no per-tick allocation) ----
+    private float[] _coreLoads = new float[64];
+    private int[] _coreKeys = new int[64];
+    private int _coreCount;
+    private float[] _coreClocksMHz = new float[64];
+    private int[] _clockKeys = new int[64];
+    private int _clockCount;
+
+    /// <summary>Parses the per-core index out of a sensor name like "Core #0",
+    /// "Thread #12" or "Core 3" (case-insensitive). Returns -1 when the name carries
+    /// no per-core index, so callers can tell per-core samples from aggregate ones.</summary>
+    private static int ParseCoreIndex(string name)
+    {
+        int i = name.IndexOf("core", StringComparison.OrdinalIgnoreCase);
+        int kwLen = 4;
+        if (i < 0)
+        {
+            i = name.IndexOf("thread", StringComparison.OrdinalIgnoreCase);
+            kwLen = 6;
+        }
+        if (i < 0) return -1;
+        int j = i + kwLen;
+        while (j < name.Length && (name[j] == '#' || name[j] == ' ')) j++;
+        if (j >= name.Length || !char.IsDigit(name[j])) return -1;
+        int k = j;
+        while (k < name.Length && char.IsDigit(name[k])) k++;
+        return int.Parse(name.AsSpan(j, k - j));
+    }
+
+    private void AddCoreSample(int key, float value)
+    {
+        if (key < 0 || value < 0f) return;
+        if (_coreCount >= _coreLoads.Length)
+        {
+            Array.Resize(ref _coreLoads, _coreLoads.Length * 2);
+            Array.Resize(ref _coreKeys, _coreKeys.Length * 2);
+        }
+        _coreKeys[_coreCount] = key;
+        _coreLoads[_coreCount] = value;
+        _coreCount++;
+    }
+
+    private void AddClockSample(int key, float value)
+    {
+        if (key < 0 || value <= 0f) return;
+        if (_clockCount >= _coreClocksMHz.Length)
+        {
+            Array.Resize(ref _coreClocksMHz, _coreClocksMHz.Length * 2);
+            Array.Resize(ref _clockKeys, _clockKeys.Length * 2);
+        }
+        _clockKeys[_clockCount] = key;
+        _coreClocksMHz[_clockCount] = value;
+        _clockCount++;
+    }
+
+    /// <summary>Sorts the parallel key/value buffers by key (in-place insertion sort —
+    /// counts are tiny), then collapses each group of same-key samples to its max
+    /// (per-core threads share one bar) and classifies groups with ≥2 samples as P-cores
+    /// and singleton groups as E-cores on hybrid Intel parts. Returns distinct sample
+    /// count plus the summary statistics. Mutates the form-owned buffers in place.</summary>
+    private static (int distinct, int p, int e, double max, double pAvg, double eAvg, double avg) SummarizeCores(int[] keys, float[] vals, int count)
+    {
+        if (count == 0) return (0, 0, 0, 0, 0, 0, 0);
+        for (int i = 1; i < count; i++)
+        {
+            int k = keys[i];
+            float v = vals[i];
+            int j = i - 1;
+            while (j >= 0 && keys[j] > k) { keys[j + 1] = keys[j]; vals[j + 1] = vals[j]; j--; }
+            keys[j + 1] = k;
+            vals[j + 1] = v;
+        }
+        double pSum = 0, eSum = 0, allSum = 0, max = 0;
+        int p = 0, e = 0, write = 0;
+        for (int i = 0; i < count;)
+        {
+            int j = i;
+            while (j < count && keys[j] == keys[i]) j++;
+            float mx = 0;
+            for (int t = i; t < j; t++) if (vals[t] > mx) mx = vals[t];
+            vals[write++] = mx;
+            allSum += mx;
+            if (mx > max) max = mx;
+            if (j - i >= 2) { p++; pSum += mx; } else { e++; eSum += mx; }
+            i = j;
+        }
+        return (write, p, e, max, p > 0 ? pSum / p : 0, e > 0 ? eSum / e : 0, allSum / write);
     }
 
     private Snapshot Gather(Computer computer)
@@ -486,12 +587,19 @@ public sealed partial class MainForm : Form, IMessageFilter
                             s.CpuPower = Math.Max(s.CpuPower, v);
                         break;
                     case SensorType.Load:
-                        // Skip per-core / per-thread / package variants; we want the overall
-                        // system load (matches Task Manager / HWiNFO) rather than a single
-                        // core's peak.
+                        // Per-core / per-thread loads feed the CPU Core & Clock card's
+                        // strip; aggregate "Load" still fills the overall CpuLoad.
+                        int ci = ParseCoreIndex(n);
+                        if (ci >= 0) { AddCoreSample(ci, v); break; }
                         if (n.Contains("Core") || n.Contains("Thread") || n.Contains("Package")) break;
                         // First matching sensor wins — typically the one simply named "Load".
                         if (s.CpuLoad <= 0) s.CpuLoad = v;
+                        break;
+                    case SensorType.Clock:
+                        // Only per-core named clocks feed the card; "Bus Speed" and
+                        // other aggregates are excluded (ParseCoreIndex rejects them).
+                        int ki = ParseCoreIndex(n);
+                        if (ki >= 0) AddClockSample(ki, v);
                         break;
                     case SensorType.Voltage:
                         s.CpuVolt = Math.Max(s.CpuVolt, v);
@@ -502,6 +610,24 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Some CPUs expose no package sensor; fall back to the hottest core so the
         // main readout is never blank when we do have temperature data.
         if (s.CpuTemp <= 0) s.CpuTemp = s.CpuCoreMax;
+
+        // ---- Per-core summary for the CPU Core & Clock card --------------------------
+        var (cd, cp, ce, cmax, cpavg, ceavg, cavg) = SummarizeCores(_coreKeys, _coreLoads, _coreCount);
+        _coreCount = cd;
+        s.CoreLoads = cd > 0 ? _coreLoads : null;
+        s.CoreCount = cd;
+        s.CoresHybrid = cp > 0 && ce > 0;
+        s.CoreHybridP = cp;
+        s.CoreHybridE = ce;
+
+        var (kd, kp, ke, kmax, kpavg, keavg, kavg) = SummarizeCores(_clockKeys, _coreClocksMHz, _clockCount);
+        _clockCount = kd;
+        s.ClockCount = kd;
+        s.ClockMaxMHz = kmax;
+        s.ClockPavgMHz = kpavg;
+        s.ClockEavgMHz = keavg;
+        s.ClockAvgMHz = kavg;
+        s.ClocksHybrid = kp > 0 && ke > 0;
 
         // GPU sensors are read directly by GpuSelector.RefreshTemps() on the UI thread,
         // so no redundant parse here.
@@ -677,6 +803,14 @@ public sealed partial class MainForm : Form, IMessageFilter
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
         foreach (var hc in FindCardPanels<HealthCard>("health")) hc.RefreshHealth();
         foreach (var n in FindCardPanels<NetworkCard>("net")) n.RefreshNet();
+        foreach (var cc in FindCardPanels<CpuCoreCard>("cpucore")) cc.UpdateCores(s);
+
+        // Mirror the live temps into the system-tray icons (only re-render when the
+        // displayed reading actually changes, so this stays cheap).
+        _cpuTray?.Update(s.CpuTemp);
+        double gpuTrayTemp = 0;
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) { gpuTrayTemp = g.LastMainTemp; break; }
+        _gpuTray?.Update(gpuTrayTemp);
 
         if (_recordLog) WriteSensorLine(s);
 
@@ -693,6 +827,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         {
             any |= entry.Bar?.Animate() ?? false;
             any |= entry.Ring?.Animate() ?? false;
+            any |= entry.Strip?.Animate() ?? false;
         }
         if (!any) _animTimer.Stop();
     }
@@ -715,19 +850,24 @@ public sealed partial class MainForm : Form, IMessageFilter
         Apply(new Snapshot
         {
             CpuTemp = 52, CpuCoreMax = 58, CpuCoreAvg = 47, CpuVolt = 1.18, CpuPower = 41, CpuLoad = 33,
-            RamLoad = 84
+            RamLoad = 84,
+            CoreLoads = new float[] { 92, 87, 45, 12, 95, 8, 88, 3, 91, 6, 85, 11, 90, 5, 86, 9, 89, 7, 84, 10 },
+            CoreCount = 20, CoresHybrid = true, CoreHybridP = 8, CoreHybridE = 12,
+            ClockMaxMHz = 5600, ClockPavgMHz = 5200, ClockEavgMHz = 4100, ClockAvgMHz = 4800,
+            ClockCount = 20, ClocksHybrid = true
         });
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.DemoPopulate();
         foreach (var hc in FindCardPanels<HealthCard>("health")) hc.DemoPopulate();
         foreach (var n in FindCardPanels<NetworkCard>("net")) n.DemoPopulate();
         foreach (var ce in FindCards("cpu")) if (ce.Title != null) ce.Title.Text = "Intel Core i7-14700K";
+        foreach (var ce in FindCards("cpucore")) if (ce.Title != null) ce.Title.Text = "Intel Core i7-14700K";
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.DemoPopulate();
         foreach (var re in FindCards("ram")) if (re.Title != null) re.Title.Text = "Samsung DDR5 \u00b7 32 GB";
         SetStatus("preview", true);
     }
 
-    // Exposed for the --render visual-QA path to snapshot the options tab.
-    internal void ShowOptionsTab() => ShowTab(false);
+    // Opens the Settings window. Also used by the QA hooks in Program.cs.
+    internal void ShowOptionsTab() => OpenSettings();
 
     // Test-only: open the GPU device menu (a real top-level popup) for a screen capture.
     internal Form? OpenGpuPickerForTest() => FindCardPanel<GpuSelector>("gpu")?.OpenPickerForTest();
@@ -736,15 +876,14 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     private void BuildUi()
     {
-        // header (status + tabs; branding lives in the title bar)
-        _dot = new Panel { Size = new Size(8, 8), BackColor = Lo };
-        Controls.Add(_dot);
-
-        _status = new Label { Text = "starting…", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Md, BackColor = Bg };
-        Controls.Add(_status);
-
+        // header (separator line + gear button; branding lives in the title bar)
         _headerLine = new Panel { BackColor = Line, Height = 1 };
         Controls.Add(_headerLine);
+
+        // Gear button (header, top-right): opens the Settings window (replaces the old
+        // Monitor/Options tabs).
+        _gearBtn = new GearButton(OpenSettings);
+        Controls.Add(_gearBtn);
 
         // Chevron button (header, centred): collapses/expands the header bar. The
         // collapsed state is persisted, so the app reopens however the user left it.
@@ -753,14 +892,6 @@ public sealed partial class MainForm : Form, IMessageFilter
         _chevronBtn = new ChevronCircleButton(ToggleHeaderCollapse);
         _chevronBtn.SetCollapsed(_headerCollapsed);
         Controls.Add(_chevronBtn);
-
-        // tabs (top-left of the header)
-        _tabMonitor = MakeTab("Monitor", true, () => TabClicked(true));
-        _tabOptions = MakeTab("Options", false, () => TabClicked(false));
-        Controls.Add(_tabMonitor);
-        Controls.Add(_tabOptions);
-        _tabIndicator = new Panel { BackColor = Hi, Height = 2 };
-        Controls.Add(_tabIndicator);
 
         // monitor panel holds the sensor cards (a dynamic set) + footer
         _monitorPanel = new Panel { BackColor = Bg };
@@ -785,16 +916,6 @@ public sealed partial class MainForm : Form, IMessageFilter
         _monitorPanel.Controls.Add(_plusBtn);
         ApplyMoveModeVisuals(); // boot in locked state: "+" greyed, no X buttons on cards
 
-        // Options panel. AutoScroll is deliberately OFF: the content is measured and scaled to
-        // fit the panel on every resize (see UiLayout.ScaleOptionsCards), so it never needs to scroll.
-        // Leaving AutoScroll on lets the s=1 measurement pass briefly overflow, auto-show
-        // scrollbars, and shrink the client area we fit into -- a feedback loop that pushes the
-        // content down and clips the last row (e.g. the Restore Defaults button).
-        _optionsPanel = new Panel { BackColor = Bg, AutoScroll = false };
-        Controls.Add(_optionsPanel);
-        BuildOptionsPanel();
-
-        ShowTab(true);
     }
 
     private CardPanel MakeCard(string titleText, GlyphKind kind, out Label titleL, out Label big, out Label sub1, out Label sub2, out Label sub3, out LoadBar bar, out UsageRing ring)
@@ -858,41 +979,22 @@ public sealed partial class MainForm : Form, IMessageFilter
 
         // header (hidden while collapsed; the chevron button stays visible)
         bool hdr = !_headerCollapsed;
-        _dot.Visible = hdr;
-        _status.Visible = hdr;
         _headerLine.Visible = hdr;
-        _tabMonitor.Visible = hdr;
-        _tabOptions.Visible = hdr;
-        _tabIndicator.Visible = hdr;
+        _gearBtn.Visible = hdr;
         if (hdr)
         {
-            _dot.Location = new Point(w - 24, 23);
-            _status.Location = new Point(w - 34 - _status.PreferredWidth, 20);
             _headerLine.Bounds = new Rectangle(0, headerH - 2, w, 1);
-
-            // tabs (left) + active underline
-            int tx = UiLayout.Margin;
-            tx += PositionTab(_tabMonitor, tx);
-            tx += PositionTab(_tabOptions, tx);
-            Label active = _showMonitor ? _tabMonitor : _tabOptions;
-            _tabIndicator.Bounds = new Rectangle(active.Left, active.Bottom + 1, Math.Max(active.Width, 8), 2);
+            // Gear button (settings) sits at the header's top-right.
+            const int gearS = 28;
+            _gearBtn.Bounds = new Rectangle(w - UiLayout.Margin - gearS, (headerH - gearS) / 2, gearS, gearS);
         }
 
         // chevron button: centred horizontally on the header strip in both states
         _chevronBtn.Bounds = new Rectangle((w - _chevronBtn.Width) / 2, (headerH - _chevronBtn.Height) / 2, _chevronBtn.Width, _chevronBtn.Height);
 
-        // the two swappable panels
+        // the card panel fills everything below the header strip
         _monitorPanel.Bounds = new Rectangle(0, headerH, w, h - headerH);
-        _optionsPanel.Bounds = new Rectangle(0, headerH, w, h - headerH);
         LayoutMonitorPanel();
-        LayoutOptionsPanel();
-    }
-
-    // Places a tab at x and returns the horizontal space it consumes (width + gap).
-    private int PositionTab(Label t, int x)
-    {
-        t.Location = new Point(x, 18);
-        return t.PreferredWidth + 30;
     }
 
     private void LayoutMonitorPanel()
@@ -937,135 +1039,62 @@ public sealed partial class MainForm : Form, IMessageFilter
             _plusBtn.Bounds = new Rectangle(w - UiLayout.Margin - lockS * 2 - 6, h - footerH + (footerH - lockS) / 2, lockS, lockS);
     }
 
-    private void LayoutOptionsPanel()
-    {
-        if (_optionCards is null) return;
-        // Everything on the Options tab scales with the panel's current size and is
-        // guaranteed to fit (no clipping) at any window size. See UiLayout.ScaleOptionsCards.
-        UiLayout.ScaleOptionsCards(_optionsPanel, _optionCards);
-    }
+    // ---- Settings-window bridges ----
+    // The options moved to the Settings window; the toggles below stay here (they own the
+    // real state) and mirror the result back into the window's buttons when it is open.
 
-    // ---------------- monitor / options tabs ----------------
-
-    private Label MakeTab(string text, bool active, Action onClick)
-    {
-        var t = new Label
-        {
-            Text = text,
-            AutoSize = true,
-            Font = new Font("Segoe UI", 9.5f, active ? FontStyle.Bold : FontStyle.Regular),
-            ForeColor = active ? Hi : Md,
-            BackColor = Bg,
-            Cursor = Cursors.Hand
-        };
-        t.Click += (s, e) => onClick();
-        return t;
-    }
-
-    /// <summary>
-    /// Builds the Options tab as four grouped cards in a 2x2 grid, mirroring the Monitor
-    /// tab's card aesthetic. Each card paints its own title; the rows inside it are laid
-    /// out by UiLayout.ScaleOptionsCards on every resize.
-    /// </summary>
-    private void BuildOptionsPanel()
-    {
-        // ---- Temperature ----
-        var cardTemp = new OptionCard { Title = "Temperature" };
-        _tempHint = MakeHint("Display unit for all temperature readings.");
-        _unitC = new SegButton("Celsius", () => SetTempUnit(TempUnit.C)) { Surface = Card };
-        _unitF = new SegButton("Fahrenheit", () => SetTempUnit(TempUnit.F)) { Surface = Card };
-        _unitK = new SegButton("Kelvin", () => SetTempUnit(TempUnit.K)) { Surface = Card };
-        cardTemp.AddRow(_tempHint);
-        cardTemp.AddRow(_unitC, _unitF, _unitK);
-
-        // ---- Activity Graphs ----
-        var cardStorage = new OptionCard { Title = "Activity Graphs" };
-        _storageHint = MakeHint("Time window shown on the drive and network graphs.");
-        _win10 = new SegButton("10s", () => SetIoWindow(10)) { Surface = Card };
-        _win30 = new SegButton("30s", () => SetIoWindow(30)) { Surface = Card };
-        _win60 = new SegButton("60s", () => SetIoWindow(60)) { Surface = Card };
-        _winCustomInput = new WindowInput { Min = 5, Max = 300, Surface = Card };
-        _winCustomInput.Committed += v => SetIoWindow(v);
-        _winCustomHint = MakeHint("Custom: 5\u2013300 s.");
-        cardStorage.AddRow(_storageHint);
-        cardStorage.AddRow(_win10, _win30, _win60, _winCustomInput);
-        cardStorage.AddRow(_winCustomHint);
-
-        // ---- Diagnostics ----
-        var cardDiag = new OptionCard { Title = "Diagnostics" };
-        _logHint = MakeHint("Off by default; writes a small rotating log when on.");
-        _recordBtn = new SegButton("Record Log", ToggleRecordLog) { Surface = Card };
-        _dragLogHint = MakeHint("Off by default; records card drag events only when on.");
-        _dragLogBtn = new SegButton("Drag Log", ToggleDragLog) { Surface = Card };
-        _exportHint = MakeHint("Saves every sensor reading to a shareable text file.");
-        _exportBtn = new SegButton("Export Sensor Report", ExportSensorReport) { Surface = Card };
-        cardDiag.AddRow(_logHint);
-        cardDiag.AddRow(_recordBtn);
-        cardDiag.AddRow(_dragLogHint);
-        cardDiag.AddRow(_dragLogBtn);
-        cardDiag.AddRow(_exportHint);
-        cardDiag.AddRow(_exportBtn);
-
-        // ---- App ----
-        var cardApp = new OptionCard { Title = "App" };
-        _startupHint = MakeHint("Launches with Windows (may ask permission at sign-in).");
-        _startupBtn = new SegButton("Run at Startup", ToggleRunAtStartup) { Surface = Card };
-        _trayHint = MakeHint("Begin hidden in the system tray instead of on the taskbar.");
-        _trayBtn = new SegButton("Start Minimized to Tray", ToggleStartMinimized) { Surface = Card };
-        _defaultsHint = MakeHint("Resets custom names, units, and the graph window.");
-        _restoreBtn = new SegButton("Restore Defaults", RestoreDefaults) { Surface = Card };
-        _updateHint = MakeHint("Checks GitHub for the latest released version.");
-        _updateBtn = new SegButton("Check for Updates", CheckForUpdates) { Surface = Card };
-        cardApp.AddRow(_startupHint);
-        cardApp.AddRow(_startupBtn);
-        cardApp.AddRow(_trayHint);
-        cardApp.AddRow(_trayBtn);
-        cardApp.AddRow(_defaultsHint);
-        cardApp.AddRow(_restoreBtn);
-        cardApp.AddRow(_updateHint);
-        cardApp.AddRow(_updateBtn);
-
-        _optionCards = new[] { cardTemp, cardStorage, cardDiag, cardApp };
-        foreach (var card in _optionCards) _optionsPanel.Controls.Add(card);
-
-        // Adopt the persisted temperature unit BEFORE painting the unit buttons, so the
-        // app reopens in the unit the user last chose (this used to reset to C every launch).
-        _tempUnit = Settings.GetTempUnit() switch { "F" => TempUnit.F, "K" => TempUnit.K, _ => TempUnit.C };
-        UpdateUnitSelection();
-        // Reflect the persisted graph window; SetIoWindow skips the disk write if unchanged.
-        SetIoWindow(Settings.GetIoWindow());
-        // Reflect the persisted launch preferences. "Run at Startup" reads the actual
-        // registry state, so the button always shows what Windows will really do.
-        _startupBtn.SetSelected(StartupEntry.IsEnabled());
-        _trayBtn.SetSelected(Settings.GetStartMinimized());
-    }
-
-    // ---- App-card launch toggles ----
-
-    private void ToggleRunAtStartup()
+    internal void ToggleRunAtStartup()
     {
         // Apply returns the real registry state after the write, so the button can never
         // drift out of sync with what Windows actually has configured.
         bool enabled = StartupEntry.Apply(!StartupEntry.IsEnabled());
-        _startupBtn.SetSelected(enabled);
+        _settingsWindow?.SyncStartup(enabled);
     }
 
-    private void ToggleStartMinimized()
+    internal void ToggleStartMinimized()
     {
         bool next = !Settings.GetStartMinimized();
         Settings.SetStartMinimized(next);
-        _trayBtn.SetSelected(next);
+        _settingsWindow?.SyncTray(next);
     }
 
-    /// <summary>Small dim hint line used inside the option cards (single line, card-coloured).</summary>
-    private static Label MakeHint(string text) => new()
+    internal void ToggleAlwaysOnTop()
     {
-        Text = text,
-        AutoSize = false,
-        Font = new Font("Segoe UI", 8.5f),
-        ForeColor = Lo,
-        BackColor = Card
-    };
+        bool next = !Settings.GetAlwaysOnTop();
+        Settings.SetAlwaysOnTop(next);
+        TopMost = next;
+        if (next) Activate(); // bring the window forward immediately so the effect is visible
+        _settingsWindow?.SyncAlwaysOnTop(next);
+    }
+
+    /// <summary>Opens (or re-raises) the Settings window and syncs its controls to current state.</summary>
+    private void OpenSettings()
+    {
+        if (_settingsWindow is null || _settingsWindow.IsDisposed)
+        {
+            _settingsWindow = new SettingsWindow(this) { Owner = this };
+            _settingsWindow.FormClosed += (s, e) => _settingsWindow = null;
+        }
+        SyncSettingsWindow();
+        _settingsWindow.Show();
+        _settingsWindow.BringToFront();
+        _settingsWindow.Activate();
+    }
+
+    /// <summary>Pushes every persisted/in-memory setting value into the open Settings window.</summary>
+    private void SyncSettingsWindow()
+    {
+        var w = _settingsWindow;
+        if (w is null || w.IsDisposed) return;
+        w.SyncUnitSelection(_tempUnit);
+        w.SyncIoWindow(Settings.GetIoWindow());
+        w.SyncNetWindow(Settings.GetNetWindow());
+        w.SyncRecordLog(_recordLog);
+        w.SyncDragLog(_dragLogEnabled);
+        w.SyncStartup(StartupEntry.IsEnabled());
+        w.SyncTray(Settings.GetStartMinimized());
+        w.SyncAlwaysOnTop(Settings.GetAlwaysOnTop());
+    }
 
     /// <summary>
     /// "Check for updates": asks GitHub whether the latest release tag is newer than the
@@ -1074,16 +1103,16 @@ public sealed partial class MainForm : Form, IMessageFilter
     /// PawnIO driver offer). The await resumes on the UI thread (WinForms sync context),
     /// so no Invoke is needed; a guard flag ignores repeated clicks while busy.
     /// </summary>
-    private async void CheckForUpdates()
+    internal async void CheckForUpdates()
     {
         if (_checkingUpdates) return;
         _checkingUpdates = true;
-        _updateBtn.Enabled = false;
+        _settingsWindow?.SetUpdateBusy(true);
         try
         {
-            _updateHint.Text = $"Checking GitHub for updates (running v{UpdateChecker.CurrentVersion()})\u2026";
+            _settingsWindow?.SetUpdateHint($"Checking GitHub for updates (running v{UpdateChecker.CurrentVersion()})\u2026");
             var result = await UpdateChecker.CheckAsync();
-            _updateHint.Text = result.Message;
+            _settingsWindow?.SetUpdateHint(result.Message);
 
             if (result.Available && result.ZipUrl != null)
             {
@@ -1102,7 +1131,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         finally
         {
             _checkingUpdates = false;
-            _updateBtn.Enabled = true;
+            _settingsWindow?.SetUpdateBusy(false);
         }
     }
 
@@ -1113,21 +1142,21 @@ public sealed partial class MainForm : Form, IMessageFilter
     /// </summary>
     private async Task InstallUpdateAsync(string zipUrl)
     {
-        _updateBtn.Enabled = false;
+        _settingsWindow?.SetUpdateBusy(false); // re-enable in case the window closes mid-flow
         try
         {
-            _updateHint.Text = "Downloading update\u2026";
+            _settingsWindow?.SetUpdateHint("Downloading update\u2026");
             string zip = await UpdateChecker.DownloadZipAsync(
                 zipUrl,
-                new Progress<int>(p => _updateHint.Text = $"Downloading update\u2026 {p}%"),
+                new Progress<int>(p => _settingsWindow?.SetUpdateHint($"Downloading update\u2026 {p}%")),
                 System.Threading.CancellationToken.None);
 
-            _updateHint.Text = "Extracting installer\u2026";
+            _settingsWindow?.SetUpdateHint("Extracting installer\u2026");
             await Task.Yield(); // let the hint repaint before the synchronous extract
             string setup = UpdateChecker.ExtractInstaller(zip);
             File.Delete(zip);
 
-            _updateHint.Text = "Starting installer \u2014 Orion Monitor will close now.";
+            _settingsWindow?.SetUpdateHint("Starting installer \u2014 Orion Monitor will close now.");
             await Task.Delay(400); // brief pause so the message is actually seen
             UpdateChecker.LaunchInstaller(setup);
 
@@ -1136,24 +1165,24 @@ public sealed partial class MainForm : Form, IMessageFilter
         }
         catch (Exception ex)
         {
-            _updateHint.Text = $"Update failed: {ex.Message} \u2014 you can still install manually from the GitHub Releases page.";
-            _updateBtn.Enabled = true;
+            _settingsWindow?.SetUpdateHint($"Update failed: {ex.Message} \u2014 you can still install manually from the GitHub Releases page.");
+            _settingsWindow?.SetUpdateBusy(false);
         }
     }
 
-    private void ToggleRecordLog()
+    internal void ToggleRecordLog()
     {
         _recordLog = !_recordLog;
-        _recordBtn.SetSelected(_recordLog);
+        _settingsWindow?.SyncRecordLog(_recordLog);
         // A single marker line when enabling so the log has a clear start; disabling
         // writes nothing -- the moment it is off, the app writes no disk at all.
         if (_recordLog) WriteMarker("Record Log enabled");
     }
 
-    private void ToggleDragLog()
+    internal void ToggleDragLog()
     {
         _dragLogEnabled = !_dragLogEnabled;
-        _dragLogBtn.SetSelected(_dragLogEnabled);
+        _settingsWindow?.SyncDragLog(_dragLogEnabled);
         // A single marker line when enabling so the log has a clear start; disabling
         // writes nothing -- the moment it is off, the app writes no disk at all.
         if (_dragLogEnabled) DragLog("Drag Log enabled");
@@ -1167,7 +1196,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     /// reading is reliable. Reads the current cached values (the tick refreshes them every
     /// second) instead of forcing a blocking native/WMI update on the UI thread.
     /// </summary>
-    private void ExportSensorReport()
+    internal void ExportSensorReport()
     {
         var computer = _computer;
         if (computer is null)
@@ -1308,23 +1337,18 @@ public sealed partial class MainForm : Form, IMessageFilter
         catch { }
     }
 
-    private void UpdateUnitSelection()
-    {
-        if (_unitC == null) return;
-        _unitC.SetSelected(_tempUnit == TempUnit.C);
-        _unitF.SetSelected(_tempUnit == TempUnit.F);
-        _unitK.SetSelected(_tempUnit == TempUnit.K);
-    }
+    // Keeps the Settings window's unit buttons in step with the live unit (no-op when closed).
+    private void UpdateUnitSelection() => _settingsWindow?.SyncUnitSelection(_tempUnit);
 
     /// <summary>
     /// "Restore Defaults" action: after a confirmation, resets every user customization
     /// (custom card names, temperature unit, activity graph window, record log) back to the
     /// built-in defaults and refreshes the whole UI to match.
     /// </summary>
-    private void RestoreDefaults()
+    internal void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, activity graph window, and launch options to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, both graph windows, and launch options to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 
@@ -1338,22 +1362,23 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Reflect the defaults in the in-memory UI state so the app matches immediately.
         _tempUnit = TempUnit.C;
         UpdateUnitSelection();
-        SetIoWindow(300); // refreshes the charts and re-selects the matching preset (300 s is the default, so no preset button lights up; the custom input shows it)
+        SetIoWindow(300);
+        SetNetWindow(300);
         if (_recordLog)
         {
             _recordLog = false;
-            _recordBtn.SetSelected(false);
             WriteMarker("Record Log disabled");
         }
         if (_dragLogEnabled)
         {
             _dragLogEnabled = false;
-            _dragLogBtn.SetSelected(false);
         }
         // Launch options: ResetToDefaults removes the registry Run entry and clears the
-        // start-minimized flag, so the buttons simply reflect "off".
-        _startupBtn.SetSelected(false);
-        _trayBtn.SetSelected(false);
+        // start-minimized flag, so the window's toggles simply reflect "off".
+        _settingsWindow?.SyncRecordLog(false);
+        _settingsWindow?.SyncDragLog(false);
+        _settingsWindow?.SyncStartup(false);
+        _settingsWindow?.SyncTray(false);
 
         // Snap card titles back to their hardware names and refresh the GPU/storage dropdowns.
         SetFooter();
@@ -1364,32 +1389,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         if (_hasSnap) Apply(_lastSnap);
     }
 
-    private void ShowTab(bool monitor)
-    {
-        _showMonitor = monitor;
-        _monitorPanel.Visible = monitor;
-        _optionsPanel.Visible = !monitor;
-
-        _tabMonitor.Font = monitor ? _tabFontBold : _tabFontReg;
-        _tabMonitor.ForeColor = monitor ? Hi : Md;
-        _tabOptions.Font = monitor ? _tabFontReg : _tabFontBold;
-        _tabOptions.ForeColor = monitor ? Hi : Md;
-
-        LayoutUi();
-    }
-
-    private void TabClicked(bool monitor)
-    {
-        if (monitor == _showMonitor) return;
-        ShowTab(monitor);
-        if (monitor)
-        {
-            if (_hasSnap) Apply(_lastSnap);
-            foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
-        }
-    }
-
-    private void SetTempUnit(TempUnit u)
+    internal void SetTempUnit(TempUnit u)
     {
         if (_tempUnit == u) { UpdateUnitSelection(); return; }
         _tempUnit = u;
@@ -1399,18 +1399,23 @@ public sealed partial class MainForm : Form, IMessageFilter
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
     }
 
-    // Storage activity-graph window length (seconds). Applied live to the chart and
-    // persisted. Guarded so it is a no-op if called before the options panel is built.
-    private void SetIoWindow(int seconds)
+    // Storage activity-graph window length (seconds). Applied live to the storage chart
+    // and persisted; the Settings window mirrors it while open. Network graphs have their
+    // own independent window (SetNetWindow).
+    internal void SetIoWindow(int seconds)
     {
-        if (_win10 == null) return;
-        _win10.SetSelected(seconds == 10);
-        _win30.SetSelected(seconds == 30);
-        _win60.SetSelected(seconds == 60);
-        if (_winCustomInput != null) _winCustomInput.Value = seconds;
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.SetGraphWindow(seconds);
-        foreach (var n in FindCardPanels<NetworkCard>("net")) n.SetGraphWindow(seconds);
         Settings.SetIoWindow(seconds);
+        _settingsWindow?.SyncIoWindow(seconds);
+    }
+
+    // Network traffic-graph window length (seconds). Independent of the storage window;
+    // Settings.SetNetWindow clamps it to 5-300 s and persists it.
+    internal void SetNetWindow(int seconds)
+    {
+        foreach (var n in FindCardPanels<NetworkCard>("net")) n.SetGraphWindow(seconds);
+        Settings.SetNetWindow(seconds);
+        _settingsWindow?.SyncNetWindow(seconds);
     }
 
     // ---------------- dynamic cards: add / remove / resize ----------------
@@ -1435,6 +1440,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     private CardEntry CreateCardEntry(string id) => id switch
     {
         "cpu" => CreateBasicCard("cpu", GlyphKind.Cpu),
+        "cpucore" => CreateSelectorCard(new CpuCoreCard(), "cpucore"),
         "ram" => CreateBasicCard("ram", GlyphKind.Ram),
         "gpu" => CreateSelectorCard(new GpuSelector(), "gpu"),
         "storage" => CreateSelectorCard(new DriveSelector(), "storage"),
@@ -1478,6 +1484,12 @@ public sealed partial class MainForm : Form, IMessageFilter
             case HealthCard hc:
                 entry.Ring = hc.GetRing(); // no temperature bar — the health ring is this card's gauge
                 hc.Populate();
+                break;
+            case CpuCoreCard cc:
+                entry.Title = cc.TitleLabel;
+                entry.Ring = cc.GetRing(); // average-load ring gauge
+                entry.Strip = cc.GetStrip(); // per-core utilisation strip
+                cc.TitleLabel.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) { cc.UserRenamed = true; RenameCardTitle(cc.TitleLabel, id, cc.TitleLabel.Text, n => cc.TitleLabel.Text = n); } };
                 break;
             case NetworkCard:
                 break; // no bar or ring — the network card paints its own glyph, metrics, and graph
@@ -1573,13 +1585,28 @@ public sealed partial class MainForm : Form, IMessageFilter
         ClientSize = new Size(ClientSize.Width, targetH);
     }
 
-    private static readonly (string Id, string Label)[] CardTypes =
+    /// <summary>Card types grouped by hardware family for the nested "+" menu: a small
+    /// dimmed heading row per family, with that family's cards listed beneath it.
+    /// Order here is the order shown in the menu.</summary>
+    private static readonly (string Heading, (string Id, string Label)[] Items)[] CardGroups =
     {
-        ("cpu", "CPU Temp"), ("gpu", "GPU Temp"), ("ram", "RAM Temp"), ("storage", "Storage Temp"), ("health", "Drive Health"), ("net", "Network")
+        ("CPU",        new[] { ("cpu", "CPU Temp"), ("cpucore", "CPU Cores") }),
+        ("GPU",        new[] { ("gpu", "GPU Temp") }),
+        ("MEMORY",     new[] { ("ram", "RAM Temp") }),
+        ("STORAGE",    new[] { ("storage", "Storage Temp"), ("health", "Drive Health") }),
+        ("NETWORK",    new[] { ("net", "Network") }),
+        ("SYS TRAY",   new[] { ("cpu", "CPU Sys Tray"), ("gpu", "GPU Sys Tray") }),
     };
 
-    /// <summary>The menu shown by the footer "+" button: lists every card type, dimming
-    /// the ones already on screen. Only reachable while the app is unlocked.</summary>
+    /// <summary>Flat list of every addable card type (derived from <see cref="CardGroups"/>).
+    /// Used by the QA hook validation; the menu itself renders the grouped view.</summary>
+    private static readonly (string Id, string Label)[] CardTypes =
+        Array.ConvertAll(CardGroups, g => g.Items).SelectMany(items => items).ToArray();
+
+    /// <summary>The menu shown by the footer "+" button: a nested list — dimmed, non-
+    /// interactive heading rows group cards by hardware family, with the clickable cards
+    /// indented beneath them. Duplicates are allowed; tray entries dim while live.
+    /// Only reachable while the app is unlocked.</summary>
     private Form? _addMenuForm;
 
     /// <summary>QA hook: the live add-card menu form, or null when closed.</summary>
@@ -1598,7 +1625,15 @@ public sealed partial class MainForm : Form, IMessageFilter
             // curved boundary, and a 1px Line-coloured border is painted along the same path
             // in the form's Paint handler. No square inner layers, so the curved corner is
             // the final visual containment at every corner.
-            var face = Color.FromArgb(0x24, 0x24, 0x24);
+            const int rowH = 30, headH = 24, groupGap = 6;
+
+            // Total height: per group — one heading row + its item rows, plus a small gap
+            // between groups. Computed from the group table so the menu stays in sync
+            // automatically if groups are ever added or removed.
+            int contentH = groupGap;
+            foreach (var grp in CardGroups) contentH += headH + grp.Items.Length * rowH + groupGap;
+
+            var face = Theme.Surface;
             var form = new Form
             {
                 FormBorderStyle = FormBorderStyle.None,
@@ -1606,7 +1641,7 @@ public sealed partial class MainForm : Form, IMessageFilter
                 ShowInTaskbar = false,
                 TopMost = true,
                 BackColor = face,
-                Size = new Size(176, CardTypes.Length * 30 + 4)
+                Size = new Size(176, contentH)
             };
             var regionRect = new Rectangle(Point.Empty, form.Size);
             regionRect.Inflate(2, 2); // slightly larger than the painted shape, so the AA edge isn't hard-clipped
@@ -1629,18 +1664,39 @@ public sealed partial class MainForm : Form, IMessageFilter
             form.Deactivate += (s, e) => close();
             form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) close(); };
 
-            for (int i = 0; i < CardTypes.Length; i++)
+            // Build rows top-down, tracking rowY as we go. Headings are dimmed, smaller and
+            // inert (no hover, default cursor) so they read clearly as grouping, not items;
+            // card rows are indented beneath their heading and keep the hover/click feel.
+            int rowY = 2;
+
+            void AddHeading(string text)
             {
-                var (id, label) = CardTypes[i];
-                // Every type is always clickable — duplicates are allowed. Items are inset 2px
+                var h = new Label
+                {
+                    Text = text,
+                    AutoSize = false,
+                    Bounds = new Rectangle(2, rowY, form.Width - 4, headH),
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(10, 0, 0, 0),
+                    Font = new Font("Segoe UI", 7.5f),
+                    ForeColor = Theme.Lo,
+                    BackColor = face
+                };
+                form.Controls.Add(h);
+                rowY += headH;
+            }
+
+            void AddCardRow(string label, Action onClick)
+            {
+                // Card rows are always clickable — duplicates are allowed. Rows are inset 2px
                 // so the painted border line stays visible around the whole list.
                 var item = new Label
                 {
                     Text = label,
                     AutoSize = false,
-                    Bounds = new Rectangle(2, 2 + i * 30, form.Width - 4, 30),
+                    Bounds = new Rectangle(2, rowY, form.Width - 4, rowH),
                     TextAlign = ContentAlignment.MiddleLeft,
-                    Padding = new Padding(10, 0, 0, 0),
+                    Padding = new Padding(22, 0, 0, 0),
                     Font = new Font("Segoe UI", 9f),
                     ForeColor = Theme.Hi,
                     BackColor = face,
@@ -1648,8 +1704,50 @@ public sealed partial class MainForm : Form, IMessageFilter
                 };
                 item.MouseEnter += (s, e) => item.BackColor = Theme.Hover;
                 item.MouseLeave += (s, e) => item.BackColor = face;
-                item.Click += (s, e) => { AddCard(id); close(); };
+                item.Click += (s, e) => { onClick(); close(); };
                 form.Controls.Add(item);
+                rowY += rowH;
+            }
+
+            void AddTrayRow(string label, TempTrayIcon? icon)
+            {
+                // Tray rows: "add" means putting a removed icon back in the tray. While an
+                // icon is live the row is dimmed and inert; removal happens via the icon's
+                // own right-click menu ("Remove from System Tray").
+                bool live = icon != null && !icon.Removed;
+                var item = new Label
+                {
+                    Text = label,
+                    AutoSize = false,
+                    Bounds = new Rectangle(2, rowY, form.Width - 4, rowH),
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(22, 0, 0, 0),
+                    Font = new Font("Segoe UI", 9f),
+                    ForeColor = live ? Theme.Lo : Theme.Hi,
+                    BackColor = face,
+                    Cursor = live ? Cursors.Default : Cursors.Hand
+                };
+                if (!live)
+                {
+                    item.MouseEnter += (s, e) => item.BackColor = Theme.Hover;
+                    item.MouseLeave += (s, e) => item.BackColor = face;
+                    item.Click += (s, e) => { icon?.Restore(); close(); };
+                }
+                form.Controls.Add(item);
+                rowY += rowH;
+            }
+
+            // The flat CardTypes list feeds the QA hook; the menu renders the grouped view.
+            // Tray rows come from the live instance fields, matched by id against the group.
+            foreach (var (heading, items) in CardGroups)
+            {
+                AddHeading(heading);
+                foreach (var (id, label) in items)
+                {
+                    if (id == "cpu" && heading == "SYS TRAY") AddTrayRow(label, _cpuTray);
+                    else if (id == "gpu" && heading == "SYS TRAY") AddTrayRow(label, _gpuTray);
+                    else AddCardRow(label, () => AddCard(id));
+                }
             }
 
             // Position: right edge aligned under the "+" button, opening downward; flips
@@ -1720,14 +1818,14 @@ public sealed partial class MainForm : Form, IMessageFilter
             StartPosition = FormStartPosition.Manual,
             ShowInTaskbar = false,
             TopMost = true,
-            BackColor = Color.FromArgb(0x24, 0x24, 0x24),
+            BackColor = Theme.Surface,
             Size = new Size(w + 2, 36)
         };
         var border = new Panel { Dock = DockStyle.Fill, BackColor = Line, Padding = new Padding(1) };
         var box = new TextBox
         {
             Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(0x1E, 0x1E, 0x1E),
+            BackColor = Theme.Input,
             ForeColor = Hi,
             BorderStyle = BorderStyle.None,
             Font = new Font("Segoe UI", 9f),

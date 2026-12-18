@@ -1,3 +1,19 @@
+## Orion Monitor 1.5.0
+
+**New Features**
+- New CPU core & clock card: live per-core clock speeds and utilization bars, with the P-core and E-core sections clearly separated
+- New system tray temperature readouts: small tray icons showing CPU or GPU temperature in the app's heat colors (glyph, number, or both - your choice)
+- Redesigned settings: a gear icon opens a dedicated window with a left-hand navigation rail (Card Preferences, Diagnostics, Application) and card-style sections that scale with your display
+- New "Always on top" option keeps Orion Monitor visible above every other window (off by default)
+
+**Fixes & Improvements**
+- The settings window now opens fully sized, so every option is visible without scrolling
+- Tray temperature icons no longer churn memory on every refresh
+- Hover and surface colors are now unified across the whole app for a consistent look
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.5.0.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing.
+
 ## Orion Monitor 1.4.5
 
 **Fixes**

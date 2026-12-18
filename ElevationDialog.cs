@@ -83,7 +83,7 @@ public sealed class ElevationDialog : Form
         };
         b.FlatAppearance.BorderColor = Color.FromArgb(Line, Line, Line);
         b.FlatAppearance.BorderSize = 1;
-        b.FlatAppearance.MouseOverBackColor = Color.FromArgb(0x3A, 0x3A, 0x3A);
+        b.FlatAppearance.MouseOverBackColor = Theme.Hover;
         return b;
     }
 

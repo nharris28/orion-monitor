@@ -186,10 +186,15 @@ internal sealed class GpuSelector : CardPanel
     /// card padding, so it never shifts as the reading changes).</summary>
     private void RepositionRing() => UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
 
+    /// <summary>Live main (core) temperature of the selected GPU in Celsius, or 0 when
+    /// no reading is available. Exposed so the system-tray temp icon can mirror it.</summary>
+    internal double LastMainTemp;
+
     public void UpdateInfo()
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _gpus.Count)
         {
+            LastMainTemp = 0;
             _bigTemp.Text = "–";
             _hot.Text = "select a gpu";
             _metrics.Text = "";
@@ -236,6 +241,7 @@ internal sealed class GpuSelector : CardPanel
         _amps.Text = line2;
         _bar.Value = MainForm.TempBarValue(temp, 100);
         _ring.Value = (float)Math.Clamp(load / 100.0, 0, 1);
+        LastMainTemp = temp;
         RepositionRing();
     }
 

@@ -17,12 +17,16 @@ internal static class Settings
     {
         public int version = CurrentVersion;
         public Dictionary<string, string> names = new();
-        public int ioWindow = 30; // storage read/write graph window length (seconds); one sample per tick
+        public int ioWindow = 300; // storage read/write graph window length (seconds); one sample per tick
+        public int netWindow = 300; // network traffic graph window length (seconds)
         public List<string> cardOrder = new(); // slot index (0..3) -> card id, per the user's arrangement
         public bool startMinimized = false; // begin hidden in the system tray at launch
         public bool headerCollapsed = false; // the header bar (monitor/options tabs) is collapsed to just the chevron strip
         public bool netIpHidden = false; // the network card's IP line is masked ("••••") until clicked
         public string tempUnit = "C"; // temperature display unit: "C", "F", or "K"
+        public int trayCpuMode = 0; // CPU tray icon display: 0 = glyph, 1 = temperature text, 2 = both
+        public int trayGpuMode = 0; // GPU tray icon display: 0 = glyph, 1 = temperature text, 2 = both
+        public bool alwaysOnTop = false; // the main window stays above every other window
     }
 
     private static readonly string FilePath = Path.Combine(
@@ -48,11 +52,15 @@ internal static class Settings
                 }
                 if (doc.names != null) _names = doc.names;
                 if (doc.ioWindow >= 5 && doc.ioWindow <= 300) _ioWindow = doc.ioWindow;
+                if (doc.netWindow >= 5 && doc.netWindow <= 300) _netWindow = doc.netWindow;
                 if (doc.cardOrder != null && IsValidCardOrder(doc.cardOrder)) _cardOrder = doc.cardOrder.ToArray();
                 _startMinimized = doc.startMinimized; // absent in older files -> false (default)
                 _headerCollapsed = doc.headerCollapsed; // absent in older files -> false (default)
                 _netIpHidden = doc.netIpHidden; // absent in older files -> false (IP visible by default)
                 _tempUnit = doc.tempUnit is "F" or "K" ? doc.tempUnit : "C"; // absent or hand-edited junk -> Celsius
+                _trayModes[0] = doc.trayCpuMode is >= 0 and <= 2 ? doc.trayCpuMode : 0;
+                _trayModes[1] = doc.trayGpuMode is >= 0 and <= 2 ? doc.trayGpuMode : 1; // GPU defaults to temp text: the 16px GPU glyph reads poorly (shelved per user request)
+                _alwaysOnTop = doc.alwaysOnTop; // absent in older files -> false (off by default)
             }
         }
         catch { /* corrupt or missing settings should never block startup */ }
@@ -74,17 +82,21 @@ internal static class Settings
             var dir = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(
-                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit }, JsonOpts));
+                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop }, JsonOpts));
         }
         catch { /* persistence is best-effort */ }
     }
 
     private static Dictionary<string, string> _names = new();
     private static int _ioWindow = 300;
+    private static int _netWindow = 300;
     private static bool _startMinimized;
     private static bool _headerCollapsed;
     private static bool _netIpHidden;
+    private static bool _alwaysOnTop;
     private static string _tempUnit = "C";
+    // Tray icon display modes, index 0 = CPU, 1 = GPU: 0 = glyph, 1 = temperature text, 2 = both.
+    private static readonly int[] _trayModes = new int[2];
 
     // Card arrangement: index = grid slot (0=top-left, 1=bottom-left, 2=top-right, 3=bottom-right),
     // value = card id. Validated on load and on save so a hand-edited settings file can never
@@ -93,6 +105,7 @@ internal static class Settings
     private static string[] _cardOrder = (string[])DefaultCardOrder.Clone();
 
     public static int GetIoWindow() => _ioWindow;
+    public static int GetNetWindow() => _netWindow;
 
     /// <summary>Sets the storage graph window in seconds. Skips the disk write when the value
     /// is unchanged so applying a persisted setting at startup never causes a write.</summary>
@@ -101,6 +114,16 @@ internal static class Settings
         int v = Math.Clamp(seconds, 5, 300);
         if (v == _ioWindow) return;
         _ioWindow = v;
+        Save();
+    }
+
+    /// <summary>Sets the network graph window in seconds. Skips the disk write when the value
+    /// is unchanged so applying a persisted setting at startup never causes a write.</summary>
+    public static void SetNetWindow(int seconds)
+    {
+        int v = Math.Clamp(seconds, 5, 300);
+        if (v == _netWindow) return;
+        _netWindow = v;
         Save();
     }
 
@@ -125,7 +148,7 @@ internal static class Settings
     /// several cards of the same type, e.g. two storage cards pointing at different drives.</summary>
     private static bool IsValidCardOrder(IEnumerable<string> order)
     {
-        var expected = new HashSet<string>(DefaultCardOrder) { "health", "net" }; // "health"/"net" are add-on card types: valid if present, never in the default arrangement
+        var expected = new HashSet<string>(DefaultCardOrder) { "health", "net", "cpucore" }; // "health"/"net"/"cpucore" are add-on card types: valid if present, never in the default arrangement
         var count = 0;
         foreach (var id in order)
         {
@@ -145,11 +168,15 @@ internal static class Settings
     {
         _names.Clear();
         _ioWindow = 300;
+        _netWindow = 300;
         _cardOrder = (string[])DefaultCardOrder.Clone();
         _startMinimized = false;
         _headerCollapsed = false;
         _netIpHidden = false;
+        _alwaysOnTop = false;
         _tempUnit = "C";
+        _trayModes[0] = 0;
+        _trayModes[1] = 1; // GPU defaults to temp text while its glyph tray icon is shelved
         Save();
         // "Run at startup" lives in the Windows registry, not in settings.json --
         // a reset must remove that entry too so the app stops launching at logon.
@@ -165,6 +192,18 @@ internal static class Settings
     {
         if (value == _startMinimized) return;
         _startMinimized = value;
+        Save();
+    }
+
+    /// <summary>True when the main window should stay above all other windows.</summary>
+    public static bool GetAlwaysOnTop() => _alwaysOnTop;
+
+    /// <summary>Persists the always-on-top preference. Skips the disk write when the value
+    /// is unchanged, so toggling it repeatedly never spams the disk.</summary>
+    public static void SetAlwaysOnTop(bool value)
+    {
+        if (value == _alwaysOnTop) return;
+        _alwaysOnTop = value;
         Save();
     }
 
@@ -190,6 +229,19 @@ internal static class Settings
         if (unit is not ("C" or "F" or "K")) return;
         if (unit == _tempUnit) return;
         _tempUnit = unit;
+        Save();
+    }
+
+    /// <summary>The persisted tray-icon display mode for one component (0 = CPU, 1 = GPU):
+    /// 0 = glyph only, 1 = temperature text only, 2 = both.</summary>
+    public static int GetTrayMode(int index) => _trayModes[index];
+
+    /// <summary>Persists a tray icon's display mode. Skips the disk write when unchanged.</summary>
+    public static void SetTrayMode(int index, int mode)
+    {
+        mode = Math.Clamp(mode, 0, 2);
+        if (_trayModes[index] == mode) return;
+        _trayModes[index] = mode;
         Save();
     }
 

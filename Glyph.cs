@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -69,7 +69,7 @@ internal sealed class Glyph : Control
             DrawCpu(g, pen);
     }
 
-    private static void DrawCpu(Graphics g, Pen pen)
+    internal static void DrawCpu(Graphics g, Pen pen)
     {
         g.DrawRectangle(pen, 4.5f, 4.5f, 17f, 17f);
         g.DrawRectangle(pen, 10f, 10f, 6f, 6f);
@@ -84,7 +84,7 @@ internal sealed class Glyph : Control
 
     private static Bitmap? _gpuImage;
 
-    private static void DrawGpu(Graphics g, int boxW, int boxH)
+    internal static void DrawGpu(Graphics g, int boxW, int boxH)
     {
         if (boxW <= 0 || boxH <= 0) return;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -112,6 +112,79 @@ internal sealed class Glyph : Control
         float availW = boxW - Math.Max(3f, boxW * 0.06f) * 2f;
         if (w > availW) { w = availW; h = w / aspect; }
         g.DrawImage(img, (boxW - w) / 2f, (boxH - h) / 2f, w, h);
+    }
+
+    private static Bitmap? _tintedGpu;      // 1-entry cache: the tray only ever tints one colour at a time
+    private static Color _tintedGpuFor;
+    private static bool _tintedGpuValid;
+
+    /// <summary>Draws the GPU artwork flat-tinted to a single colour, STRETCHED to fill the
+    /// given box. Used by the tray icons only: the tray slot is a fixed 16px square while the
+    /// artwork is a wide card shape, so preserving its aspect ratio would squash it into an
+    /// illegible smear — filling the slot (like the CPU glyph does) keeps the silhouette
+    /// readable. The embedded artwork is never modified — a tinted copy is built once per
+    /// colour and cached until the colour changes.</summary>
+    internal static void DrawGpuTinted(Graphics g, int boxW, int boxH, Color tint)
+    {
+        if (boxW <= 0 || boxH <= 0) return;
+        Bitmap img;
+        try { img = GetGpuImage(); }
+        catch
+        {
+            // Defensive fallback matching DrawGpu: a simple card outline in the tint colour.
+            var pen = Gfx.CapPen(tint, 1.6f);
+            float fh = boxH * 0.5f;
+            float fw = Math.Min(boxW - Math.Max(6f, boxW * 0.16f), fh * 1.7f);
+            g.DrawRectangle(pen, (boxW - fw) / 2f, (boxH - fh) / 2f, fw, fh);
+            return;
+        }
+
+        Bitmap tinted = GetGpuTinted(tint);
+
+        // Fill the square tray slot (1px margin each side). The tray copy is stretched to the
+        // slot's aspect on purpose — see the method summary. The in-app card still draws the
+        // artwork at its true aspect ratio via DrawGpu.
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.DrawImage(tinted, new Rectangle(1, 1, boxW - 2, boxH - 2));
+    }
+
+    /// <summary>Returns a flat-tinted copy of the GPU artwork (RGB replaced by the tint,
+    /// original alpha kept as the shape mask), cached until the requested colour changes.</summary>
+    private static Bitmap GetGpuTinted(Color tint)
+    {
+        if (_tintedGpuValid && _tintedGpuFor == tint) return _tintedGpu!;
+        Bitmap src = GetGpuImage();
+        var tinted = new Bitmap(src.Width, src.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(tinted))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(src, 0, 0, src.Width, src.Height);
+        }
+        // Recolour in place: every non-transparent pixel becomes the flat tint colour.
+        // (Copied through a managed buffer — no /unsafe needed for a small glyph bitmap.)
+        var rect = new Rectangle(0, 0, tinted.Width, tinted.Height);
+        var data = tinted.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadWrite,
+                                   System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            int bytes = data.Stride * tinted.Height;
+            var buf = new byte[bytes];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buf, 0, bytes);
+            for (int off = 0; off + 3 < bytes; off += 4) // BGRA order
+            {
+                if (buf[off + 3] != 0) { buf[off] = tint.B; buf[off + 1] = tint.G; buf[off + 2] = tint.R; }
+            }
+            System.Runtime.InteropServices.Marshal.Copy(buf, 0, data.Scan0, bytes);
+        }
+        finally { tinted.UnlockBits(data); }
+
+        _tintedGpu?.Dispose();
+        _tintedGpu = tinted;
+        _tintedGpuFor = tint;
+        _tintedGpuValid = true;
+        return _tintedGpu;
     }
 
     private static Bitmap GetGpuImage()

@@ -9,10 +9,10 @@ namespace HwMonitor;
 /// drawn at the top-left, matching the monitor card titles.
 ///
 /// The card's child controls are organised into full-width "rows" (see <see cref="AddRow"/>).
-/// <see cref="UiLayout.ScaleOptionsCards"/> positions the cards in a 2x2 grid and lays
-/// each card's rows out inside it, so this class owns no layout logic of its own beyond
-/// painting its title. It is deliberately NOT draggable — the move/swap affordance is
-/// exclusive to the Monitor tab's hardware cards.
+/// <see cref="UiLayout.LayoutSettingsStack"/> positions the cards and lays out each card's
+/// rows inside it, so this class owns no layout logic of its own beyond painting its title.
+/// It is deliberately NOT draggable — the move/swap affordance is exclusive to the
+/// Monitor tab's hardware cards.
 /// </summary>
 internal sealed class OptionCard : CardPanel
 {

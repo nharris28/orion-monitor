@@ -82,7 +82,7 @@ internal sealed class NetworkCard : CardPanel
             BackColor = Theme.Card,
             PrimarySeriesColor = DownloadColor,
             SecondarySeriesColor = UploadColor,
-            WindowSeconds = Math.Max(Settings.GetIoWindow(), 300),
+            WindowSeconds = Settings.GetNetWindow(),
             ShowYAxis = true,
             AxisLabel = NetAxisLabel
         };
@@ -133,10 +133,10 @@ internal sealed class NetworkCard : CardPanel
         return l;
     }
 
-    /// <summary>Sets the activity-graph window length (seconds), applied live. The
-    /// network chart keeps a 5-minute floor: its traffic is slow-moving, and the shared
-    /// storage-graph setting's shorter options (10/30/60 s) would only add noise here.</summary>
-    public void SetGraphWindow(int seconds) => _graph.WindowSeconds = Math.Max(seconds, 300);
+    /// <summary>Sets the traffic-graph window length (seconds), applied live. The
+    /// network window is independent of the storage graph window and is validated
+    /// (5-300 s) by Settings.SetNetWindow / the Settings window's custom input.</summary>
+    public void SetGraphWindow(int seconds) => _graph.WindowSeconds = seconds;
 
     private void Relayout()
     {
