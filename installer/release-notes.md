@@ -1,3 +1,12 @@
+## Orion Monitor 1.5.2
+
+**Fixes**
+- Fixed the window opening with cards jumbled or overlapping on machines with 100% display scaling (no DPI scaling). The layout is now applied the moment the app opens, on every display - no resize needed.
+- This only affected machines whose display scale is exactly 100%; scaled displays (125%, 150%) were unaffected.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.5.2.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing.
+
 ## Orion Monitor 1.5.1
 
 **New Features**

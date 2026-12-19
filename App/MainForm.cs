@@ -65,6 +65,13 @@ public sealed partial class MainForm : Form, IMessageFilter
         try { var appIcon = LoadIcon(); if (appIcon != null) Icon = appIcon; } catch { }
         BuildUi();
         ResizeForCardCount(); // shrink/grow the window to match the restored card count
+        // Always perform the initial layout explicitly. It used to ride along as a side
+        // effect of ResizeForCardCount changing ClientSize (which fires OnSizeChanged),
+        // but when the restored card count already matches the initial _displayRows the
+        // guard there returns early, no size event fires, and the cards were left at
+        // their default unpositioned state until the user resized the window (100%-scale
+        // machines never got the DPI-scaling size event that masked this on others).
+        LayoutUi();
         SetupTrayIcon();      // system-tray icon: the anchor for "start minimized to tray"
         SetupTempTrayIcons(); // per-component tray icons showing live, heat-coloured temps
         if (Settings.GetStartMinimized())
