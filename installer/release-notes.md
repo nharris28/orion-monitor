@@ -1,3 +1,18 @@
+## Orion Monitor 1.5.1
+
+**New Features**
+- New "?" help button next to the settings gear: click it to turn on help mode, then hover over any element to see what it does. It stays in the inactive grey until clicked, and nothing is ever tracked or recorded.
+
+**Fixes & Improvements**
+- The network card now uses the exact WiFi and Ethernet artwork you supplied. The traffic graph lines are smoother and auto-scale so small changes stay visible, the up/down chevrons line up with their numbers, and wide cards show the two feeds side by side for a taller graph.
+- The clock card was rebuilt around the app's standard temperature bar: the P/E divider now reads as one connected line, the core grid is centered, and the clock numbers fill wide screens.
+- The RAM card gained a clean used/total line in its header (with GB), aligned to the glyph, and now uses the thinner-line glyph artwork.
+- Tray temperature numbers are larger and easier to read at a glance.
+- The storage card's drive menu now lists drive names only, and the settings gear uses your custom artwork.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.5.1.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing.
+
 ## Orion Monitor 1.5.0
 
 **New Features**

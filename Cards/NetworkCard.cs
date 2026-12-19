@@ -16,9 +16,12 @@ namespace HwMonitor;
 /// upload (violet) over the shared "activity graph window" setting — hues deliberately
 /// distinct from the cyan/amber storage graph so the two charts can never be confused.
 /// All legend text renders at the standard sub font (never shrunk): the download/upload
-/// rates sit in a right-aligned strip along the card's bottom edge, BELOW the chart
-/// (never over the plot), each marked with its colour dot; link speed occupies the
-/// spare title-row space beside the glyph pair. The click-toggleable IPv4 line is
+/// rates sit in a strip along the card's bottom edge, BELOW the chart (never over the
+/// plot), each marked with its colour chevron. Narrow cards stack the two rates on two
+/// lines (house style, identical to the storage card); WIDE cards place them side by
+/// side on ONE line — download anchored at the card's left edge, upload anchored at
+/// the card's right edge — which frees a line of height for the chart. Link speed
+/// occupies the spare title-row space beside the glyph pair. The click-toggleable IPv4 line is
 /// fully implemented but currently held off via ShowIpLine (set to true to restore).
 /// The chart window is floored at 5 minutes — network traffic is slow-moving, so
 /// shorter windows read as noise.
@@ -33,12 +36,22 @@ internal sealed class NetworkCard : CardPanel
 
     private Label _title = null!;
     private NetGlyphs _glyphs = null!;
-    // The two charted rates live in ONE two-line label ("down –\nup –"), mirroring the
-    // storage card's read/write house style. The static words anchor each value's
-    // identity, and a single label cannot have its halves overlap — two independent
-    // AutoSize labels used to drift into each other as their rate strings changed
-    // width on every sample tick.
+    // Stacked (narrow-card) mode: both charted rates share ONE two-line label
+    // ("down –\nup –"), mirroring the storage card's read/write house style. A single
+    // label cannot have its halves overlap — two independent AutoSize labels used to
+    // drift into each other as their rate strings changed width on every sample tick.
+    // Wide-card mode: _rates2 appears and the two rates render side by side on one
+    // line each, grouped as ONE left-aligned pair — _rates LEFT-anchored at the card's
+    // left edge, _rates2 at a FIXED offset past the worst-case download string. Both
+    // anchors are fixed, so per-tick width changes can never move or overlap them, and
+    // the upload string can never clip off the right edge (it is anchored by its left,
+    // sized against the worst-case download width, never the card edge). The mode is
+    // width-driven and decided in Relayout (_wideRates); the current text lives in
+    // _dlText/_ulText so a mode flip re-renders instantly.
     private Label _rates = null!;
+    private Label _rates2 = null!;
+    private bool _wideRates;
+    private string _dlText = "–", _ulText = "–";
     private Label _link = null!;
     private Label _ip = null!;
 
@@ -90,7 +103,9 @@ internal sealed class NetworkCard : CardPanel
         _tip.SetToolTip(_graph, "green = download · violet = upload");
 
         _rates = MakeSub();
-        _rates.Text = "–\n–";
+        _rates2 = MakeSub();
+        _rates2.Visible = false;
+        SetRatesText("–", "–");
         _link = MakeSub();
         _ip = MakeSub();
         _ip.Visible = ShowIpLine;
@@ -101,11 +116,13 @@ internal sealed class NetworkCard : CardPanel
             _tip.SetToolTip(_ip, "Click to show or hide your IP address.");
         }
         _tip.SetToolTip(_rates, "green chevron pointing down = download · violet chevron pointing up = upload");
+        _tip.SetToolTip(_rates2, "green chevron pointing down = download · violet chevron pointing up = upload");
         _tip.SetToolTip(_link, "negotiated link speed");
         // WinForms paints Controls[0] on top: a control added later sits BEHIND earlier
         // ones. The graph is opaque and added first, so keep the legend labels raised to
         // guarantee they stay visible if a squeeze ever lets boxes touch.
         _rates.BringToFront();
+        _rates2.BringToFront();
         _link.BringToFront();
         _ip.BringToFront();
         // Legend glyphs: a DOWN chevron in the download colour and an UP chevron in
@@ -115,9 +132,16 @@ internal sealed class NetworkCard : CardPanel
         _ulGlyph = new LegendDot(UploadColor, LegendShape.ChevronUp);
         Controls.Add(_dlGlyph);
         Controls.Add(_ulGlyph);
-        // Glyphs sit left of the label. The label's left edge is fixed between
-        // relayouts, so per-tick rate changes can never move the text or the glyphs —
-        // overlap is now structurally impossible.
+        // Stacked mode: both glyphs sit left of the single label. Wide mode: the
+        // download glyph sits left of the left-anchored label and the upload glyph
+        // left of the right-anchored one. Every anchor is a fixed card edge between
+        // relayouts, so per-tick rate changes can never move anything — overlap is
+        // structurally impossible in both modes.
+
+        // Help-mode tooltip for the glyph PAIR only. The graph, rate lines, and link
+        // line already carry always-on tooltips (the local _tip above) — registering
+        // those here too would double them up, so they are deliberately left alone.
+        HelpTips.Register(_glyphs, "Network adapter in use — glows when active (WiFi or Ethernet)");
 
         SizeChanged += (s, e) => Relayout();
         Relayout();
@@ -166,8 +190,16 @@ internal sealed class NetworkCard : CardPanel
         int gap = Math.Max(6, CardScale.L(12, s));
         _legendGap = gap;
         _rates.Font = f.Sub;
+        _rates2.Font = f.Sub;
         _link.Font = f.Sub;
         _ip.Font = f.Sub;
+
+        // Side-by-side rates when the card is wide enough to hold both worst-case
+        // rate strings plus their chevrons with comfortable separation; the stacked
+        // two-line strip otherwise. The threshold is font-metric based, so it tracks
+        // DPI and never flips on a data tick — only on resize.
+        bool wide = w >= WideRatesNeeded(f.Sub, gap, pad);
+        if (wide != _wideRates) { _wideRates = wide; ApplyRatesText(); }
         var (subBoxH, _) = UiLayout.SubMetrics(null!, f.Sub);
 
         // Title row: link + IP, right-aligned against the glyph pair. If the row is too
@@ -182,12 +214,36 @@ internal sealed class NetworkCard : CardPanel
             if (ipMax > 0) _ip.Text = EllipsizeToWidth(_ip.Text, _ip.Font, ipMax);
         }
 
-        // Bottom strip: one two-line rate label LEFT-aligned under the graph, flush with
-        // the chart's left edge (the card padding), each line prefixed by its colour
-        // chevron. A single label is overlap-proof: the value strings change but the
-        // left edge never moves.
-        int stripTop = h - pad - _rates.PreferredHeight;
-        _rates.Location = new Point(pad + _dlGlyph.Width + gap, stripTop);
+        // Bottom strip. Stacked mode: one two-line rate label LEFT-aligned under the
+        // graph, flush with the chart's left edge (the card padding), each line
+        // prefixed by its colour chevron — overlap-proof because the left edge never
+        // moves. Wide mode: _rates holds ONLY the download rate and _rates2 the upload
+        // rate, grouped as ONE pair on the left (user request: the two numbers should
+        // read together, not sit at opposite card edges). The upload anchor is a FIXED
+        // offset past the worst-case download string, so it never jitters on data ticks
+        // and 3-digit upload strings can never clip off the edge. The strip is one line
+        // tall, so the chart gains that height.
+        int stripTop;
+        if (_wideRates)
+        {
+            stripTop = h - pad - Math.Max(1, _rates.Height);
+            _rates2.Visible = true;
+            _rates.Location = new Point(pad + _dlGlyph.Width + gap, stripTop);
+            // Anchor the upload group past the WORST-CASE download string, offset by
+            // exactly the space a chevron + gaps occupy, so the visual gap between the
+            // two groups matches the gap between each group's own chevron and number
+            // — even when the download string is at its widest. Fixed offsets only:
+            // no per-tick movement, no overlap, no edge clipping.
+            int worstDl = TextRenderer.MeasureText("999.9 GB/s", f.Sub, Size.Empty, TextFormatFlags.NoPadding).Width;
+            int lineH = Math.Max(1, TextRenderer.MeasureText("0", f.Sub, Size.Empty, TextFormatFlags.NoPadding).Height);
+            _rates2.Location = new Point(_rates.Left + worstDl + gap + _legendGap + Math.Max(1, lineH / 2), stripTop);
+        }
+        else
+        {
+            stripTop = h - pad - _rates.PreferredHeight;
+            _rates2.Visible = false;
+            _rates.Location = new Point(pad + _dlGlyph.Width + gap, stripTop);
+        }
         AlignRatesGlyphs();
         // Title-row slot: link + IP right-aligned against the glyph pair, vertically
         // centred on the title band — same text size as every other card's sub-lines.
@@ -226,27 +282,88 @@ internal sealed class NetworkCard : CardPanel
         line.Location = new Point(rightX - line.PreferredWidth, top);
     }
 
-    /// <summary>Places the download/upload chevrons immediately left of the two lines
-    /// of the rate label. Each glyph is sized to HALF a text line (user-tuned:
-    /// the previous one-line glyphs read too heavy against the numbers) and each is
-    /// centred on the midline of ITS OWN text line — not on the label block — so the
-    /// chevron midline reads level with the numbers beside it. The glyphs share one x
-    /// and width, keeping them vertically aligned with each other. Runs on every
-    /// resize and every sample for belt-and-braces.</summary>
+    /// <summary>Stores the current download/upload rate strings and re-renders them in
+    /// whichever strip layout is active (stacked two-line or side-by-side one-line).
+    /// Callers never touch the labels directly, so the layout mode can never desync
+    /// from the displayed text.</summary>
+    private void SetRatesText(string dl, string ul)
+    {
+        _dlText = dl;
+        _ulText = ul;
+        ApplyRatesText();
+    }
+
+    /// <summary>Writes the stored rate strings into the active strip layout. Stacked
+    /// mode uses the single two-line label; wide mode splits across two one-line labels
+    /// grouped together on the left of the card.</summary>
+    private void ApplyRatesText()
+    {
+        if (_wideRates)
+        {
+            _rates.Text = _dlText;
+            _rates2.Text = _ulText;
+        }
+        else
+        {
+            _rates.Text = _dlText + "\n" + _ulText;
+            _rates2.Text = "";
+        }
+    }
+
+    /// <summary>Minimum card width at which the download and upload rates can sit side
+    /// by side on one line: both worst-case rate strings ("999.9 GB/s" / "999 B/s"),
+    /// each preceded by its chevron + gap, plus the card padding on both sides and a
+    /// comfortable minimum separation between the two groups. Font-metric based, so it
+    /// tracks DPI and never flips on a data tick. The separation floor is deliberately
+    /// generous (64 px): the narrowest card the grid can produce must stay in stacked
+    /// mode — side-by-side is for genuinely WIDE configs, per the user's request.
+    /// </summary>
+    private static int WideRatesNeeded(Font sub, int gap, int pad)
+    {
+        var flags = TextFormatFlags.NoPadding;
+        int worst = Math.Max(
+            TextRenderer.MeasureText("999.9 GB/s", sub, Size.Empty, flags).Width,
+            TextRenderer.MeasureText("999 B/s", sub, Size.Empty, flags).Width);
+        int lineH = Math.Max(1, TextRenderer.MeasureText("0", sub, Size.Empty, flags).Height);
+        int g = Math.Max(1, lineH / 2);
+        return 2 * worst + 2 * (g + gap) + 2 * pad + 64;
+    }
+
+    /// <summary>Places the download/upload chevrons beside their rate values. Each glyph
+    /// is sized to HALF a text line (user-tuned: the previous one-line glyphs read too
+    /// heavy against the numbers) and each is centred on the midline of ITS OWN text
+    /// line — not on the label block — so the chevron midline reads level with the
+    /// numbers beside it. Stacked mode keeps both glyphs at one x (vertically aligned
+    /// with each other); wide mode puts the download glyph left of the download label
+    /// and the upload glyph left of the upload label, both groups on the single strip
+    /// line reading left to right (download, then upload). Runs on every resize and
+    /// every sample for belt-and-braces.</summary>
     private void AlignRatesGlyphs()
     {
         if (_dlGlyph == null || _ulGlyph == null) return;
-        int g = Math.Max(1, _rates.Height / 4); // 50% of one text line, per user tuning
+        // Height of ONE text line: stacked mode's label is two lines tall, wide mode's
+        // is one. The glyph size must be identical in both modes, so it derives from
+        // the line height, never the raw label height.
+        int lineH = Math.Max(1, _wideRates ? _rates.Height : _rates.Height / 2);
+        int g = Math.Max(1, lineH / 2); // 50% of one text line, per user tuning
         // Size follows the glyph size; only touch Size when it actually changes
         // so the per-sample call stays cheap.
         if (_dlGlyph.Height != g) _dlGlyph.Size = new Size(g, g);
         if (_ulGlyph.Height != g) _ulGlyph.Size = new Size(g, g);
         int x = Math.Max(0, _rates.Left - _legendGap - g);
-        // Each label line is labelHeight/2 tall; centre each glyph on its line's
-        // midline (line 1 centre = top + lineH/2, line 2 = top + 3*lineH/2).
-        int lineH = Math.Max(1, _rates.Height / 2);
-        _dlGlyph.Location = new Point(x, _rates.Top + lineH / 2 - g / 2);
-        _ulGlyph.Location = new Point(x, _rates.Top + lineH * 3 / 2 - g / 2);
+        int y = _rates.Top + lineH / 2 - g / 2; // midline of the first (or only) line
+        if (_wideRates)
+        {
+            _dlGlyph.Location = new Point(x, y);
+            _ulGlyph.Location = new Point(Math.Max(0, _rates2.Left - _legendGap - g), y);
+        }
+        else
+        {
+            // Stacked: centre each glyph on its own text line (line 1 centre =
+            // top + lineH/2, line 2 = top + 3*lineH/2).
+            _dlGlyph.Location = new Point(x, y);
+            _ulGlyph.Location = new Point(x, _rates.Top + lineH * 3 / 2 - g / 2);
+        }
     }
 
     /// <summary>Fake-but-plausible content for the demo/diagnostics render pass.</summary>
@@ -258,7 +375,7 @@ internal sealed class NetworkCard : CardPanel
         // blue = internet reachable (wifi), amber = link up, no internet (ethernet).
         _glyphs.WifiGlow = NetGlyphs.BlueGlow;
         _glyphs.EthernetGlow = NetGlyphs.AmberGlow;
-        _rates.Text = "12.4 MB/s\n1.1 MB/s";
+        SetRatesText("12.4 MB/s", "1.1 MB/s");
         _link.Text = "link 1 Gbps";
         _ipText = "192.168.1.42";
         UpdateIpLine();
@@ -347,7 +464,7 @@ internal sealed class NetworkCard : CardPanel
         var sel = _selected;
         if (sel == null)
         {
-            _rates.Text = "–\n–";
+            SetRatesText("–", "–");
             _link.Text = "link –";
             return;
         }
@@ -380,12 +497,12 @@ internal sealed class NetworkCard : CardPanel
 
         if (_havePrev)
         {
-            _rates.Text = RateStr(_dl) + "\n" + RateStr(_ul);
+            SetRatesText(RateStr(_dl), RateStr(_ul));
             _graph.Push((float)_dl, (float)_ul);
         }
         else
         {
-            _rates.Text = "–\n–";
+            SetRatesText("–", "–");
         }
 
         long sp = LinkSpeed(sel);

@@ -79,7 +79,7 @@ internal sealed class NetGlyphs : Control
     /// <summary>Loads an embedded glyph PNG once. The PNGs ship pre-cropped and
     /// alpha-normalised (white RGB, shape encoded purely in the alpha channel), so the
     /// runtime only ever tints them — no resampling or alpha math on the paint path.</summary>
-    private static Bitmap GetMask(string resourceName)
+    internal static Bitmap GetMask(string resourceName)
     {
         lock (_masks)
         {
@@ -101,7 +101,7 @@ internal sealed class NetGlyphs : Control
     /// <summary>Returns a tinted copy of <paramref name="mask"/> (RGB replaced with
     /// <paramref name="c"/>, alpha scaled by <paramref name="alphaPercent"/>). Cached per
     /// (mask, colour, opacity).</summary>
-    private static Bitmap GetTinted(Bitmap mask, Color c, int alphaPercent = 100)
+    internal static Bitmap GetTinted(Bitmap mask, Color c, int alphaPercent = 100)
     {
         var key = (mask, c, alphaPercent);
         lock (_tinted)

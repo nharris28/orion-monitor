@@ -17,6 +17,10 @@ internal sealed class CardEntry
     public CardPanel Panel = null!;
     public CloseCircleButton? CloseBtn;
     public Label? Title;
+    public Label? Hdr; // header companion line (RAM's used/total GB); null/empty elsewhere
+    // Re-runs the card's ScaleCard layout pass. Needed because the Hdr label's bounds are
+    // derived from its text width, and Apply sets that text after the card is built.
+    public Action? Relayout;
     public Label? Big;
     public Label? Sub1;
     public Label? Sub2;
@@ -250,7 +254,6 @@ internal sealed class GearButton : Panel
         g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        float s = Math.Min(Width, Height) / 16f;
         Color ink = _hover ? Theme.Hi : Theme.Md;
 
         if (_hover)
@@ -259,28 +262,112 @@ internal sealed class GearButton : Panel
             g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
         }
 
-        var pen = Gfx.RoundPen(ink, 1.5f * s);
+        // The gear is the user-provided artwork (gear_icon.png), shipped through the
+        // same embedded-mask pipeline as the WiFi/Ethernet glyphs: white-RGB shape in
+        // the alpha channel, tinted to the theme ink at paint time (cached per colour).
+        var glyph = NetGlyphs.GetTinted(NetGlyphs.GetMask("gear_icon.png"), ink);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
 
-        // Gear: an outlined ring body with 8 stubby rounded teeth and a hollow
-        // center hole — the classic settings-glyph look.
-        float cx = 8f * s, cy = 8f * s;
-        float rBody = 3.3f * s;  // centerline radius of the ring body
-        float rTip  = 5.0f * s;  // tooth line end (the round pen cap rounds the tip)
+        // Drawn at ~2/3 of the button so its visual weight matches the padlock/plus
+        // glyphs beside it (whose strokes span roughly half the design space).
+        float side = Math.Min(Width, Height) * 0.68f;
+        float gx = (Width - side) / 2f, gy = (Height - side) / 2f;
+        g.DrawImage(glyph, new RectangleF(gx, gy, side, side));
+    }
+}
 
-        // Ring body
-        g.DrawEllipse(pen, cx - rBody, cy - rBody, 2 * rBody, 2 * rBody);
+/// <summary>
+/// A small circled "?" button in the header bar, just left of the settings gear.
+/// Clicking it toggles global help mode: while help mode is on, every card element
+/// with a registered description shows a hover tooltip (see <see cref="HelpTips"/>).
+/// The glyph stays lit while help mode is active — the same lit/idle language as the
+/// padlock — and reverts to idle ink otherwise. Styled to match GearButton/PlusButton:
+/// self-painted in the shared 16x16 design space, hand cursor, hover highlight.
+/// </summary>
+internal sealed class HelpButton : Panel
+{
+    private readonly Action _onClick;
+    private bool _hover;
+    private bool _active; // true = help mode on: the "?" stays lit
 
-        // 8 teeth as short radial strokes; round caps make each read as a
-        // rounded nub merging seamlessly into the ring (same ink colour).
-        for (int i = 0; i < 8; i++)
+    public HelpButton(Action onClick)
+    {
+        _onClick = onClick;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
+               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+        BackColor = Theme.Bg;
+        Cursor = Cursors.Hand;
+        Size = new Size(28, 28);
+
+        Click += (s, e) => _onClick();
+        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+    }
+
+    /// <summary>Persistent lit state: while help mode is on, the "?" stays brightened
+    /// even without hover (same lit/idle language as the padlock).</summary>
+    internal void SetActive(bool active)
+    {
+        if (_active == active) return;
+        _active = active;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        // Ink follows the padlock's state language exactly: idle (help mode off) uses the
+        // darker Theme.Lo — the same shade as the locked padlock; while help mode is on it
+        // takes the unlocked-padlock shade (Theme.Md); hover always brightens to Theme.Hi.
+        Color ink = _hover ? Theme.Hi : (_active ? Theme.Md : Theme.Lo);
+
+        if (_hover)
         {
-            double angle = i * Math.PI / 4.0 + Math.PI / 8.0;
-            float cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
-            g.DrawLine(pen, cx + cos * rBody, cy + sin * rBody, cx + cos * rTip, cy + sin * rTip);
+            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
         }
 
-        // Hollow center hole (outline, not a filled dot)
-        float holeR = 1.2f * s;
-        g.DrawEllipse(pen, cx - holeR, cy - holeR, 2 * holeR, 2 * holeR);
+        float s = Math.Min(Width, Height) / 16f;
+        var pen = Gfx.RoundPen(ink, 1.4f * s);
+
+        // Outer circle: same radius language as the circled-X button.
+        float r = 5.2f * s;
+        g.DrawEllipse(pen, 8f * s - r, 8f * s - r, 2 * r, 2 * r);
+
+        // The "?" itself: one continuous stroke — a hook that opens at the lower-left,
+        // sweeps clockwise over the top and down the right side, curls inward and flows
+        // straight into the stem — with a dot beneath. Built as cubic Béziers so the
+        // hook-to-stem transition is tangent-continuous at every joint (no seams).
+        // The whole glyph is drawn at a uniform fraction (k) of the design space around
+        // the circle's centre, so it sits inside the ring with the circled-X button's
+        // breathing room (~1.5 design units of clearance) instead of touching it.
+        const float k = 0.70f;
+        PointF G(float x, float y) => new PointF((8f + (x - 8f) * k) * s, (8f + (y - 8f) * k) * s);
+
+        using (var path = new GraphicsPath())
+        {
+            // Hook: circle centred (8, 6.2), radius 2.2, opening at ~7-8 o'clock.
+            var p0 = G(6.31f, 7.61f); // free end of the stroke (lower-left)
+            var pB = G(8.00f, 4.00f); // top of the hook
+            var pC = G(10.2f, 6.2f);  // right of the hook, at hook-centre height
+            var pD = G(8.00f, 8.6f);  // stem top, where the curl becomes vertical
+
+            path.AddBezier(p0, G(5.9f, 5.8f), G(6.5f, 4.0f), pB);
+            path.AddBezier(pB, G(9.5f, 4.0f), G(10.2f, 4.9f), pC);
+            path.AddBezier(pC, G(10.2f, 7.4f), G(8.0f, 7.9f), pD);
+            path.AddLine(pD, G(8.0f, 9.4f)); // the stem
+
+            g.DrawPath(pen, path);
+        }
+
+        // The dot: a small filled circle below the stem, with a clear gap above it.
+        float dr = 0.8f * k * s;
+        PointF dot = G(8.0f, 11.5f);
+        g.FillEllipse(Gfx.Brush(ink), dot.X - dr, dot.Y - dr, 2 * dr, 2 * dr);
     }
 }

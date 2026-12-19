@@ -77,6 +77,11 @@ internal sealed class GpuSelector : CardPanel
         _amps.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(_amps);
 
+        // Help-mode tooltips (hidden until the header's "?" turns help mode on).
+        HelpTips.Register(_glyph, "Graphics processing unit");
+        HelpTips.Register(_ring, "GPU utilisation");
+        HelpTips.Register(_bar, "GPU core temperature (0–100 °C scale)");
+
         SizeChanged += (s, e) => Relayout();
         Relayout();
     }

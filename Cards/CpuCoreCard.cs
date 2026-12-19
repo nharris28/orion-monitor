@@ -5,9 +5,10 @@ namespace HwMonitor;
 
 /// <summary>
 /// CPU Core &amp; Clock card: per-core utilisation as a strip of thin vertical bars
-/// along the card bottom (heat-coloured with the same palette as the temperature
-/// bars, with a gap at the P/E-core boundary on hybrid Intel parts), an average-load
-/// ring gauge, and detail lines for the core count and effective clocks. Everything
+/// above the card's average-utilisation bar (heat-coloured with the same palette as
+/// the temperature bars, with a gap at the P/E-core boundary on hybrid Intel parts),
+/// an average-utilisation bar identical to the temperature gauge on every other card,
+/// and detail lines for the core count and effective clocks. Everything
 /// shown comes from live per-core sensors — anything the platform doesn't expose is
 /// rendered honestly as "–" / "n/a" rather than faked.
 /// </summary>
@@ -23,11 +24,11 @@ internal sealed class CpuCoreCard : CardPanel
     private Label _big = null!;
     private SpacedLabel _sub = null!;
     private CoreStrip _strip = null!;
-    private UsageRing _ring = null!;
+    private LoadBar _bar = null!;
     private int _subY, _subPad; // cached from Relayout so UpdateCores can reposition after text changes
 
     public Label TitleLabel => _title;
-    public UsageRing GetRing() => _ring;
+    public LoadBar GetBar() => _bar;
     public CoreStrip GetStrip() => _strip;
 
     public CpuCoreCard()
@@ -52,12 +53,18 @@ internal sealed class CpuCoreCard : CardPanel
         _sub = new SpacedLabel { Text = "", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };
         Controls.Add(_sub);
 
-        _strip = new CoreStrip { BackColor = Theme.Card };
+        _strip = new CoreStrip { BackColor = Theme.Card, BottomSeparator = true };
         Controls.Add(_strip);
 
-        _ring = new UsageRing { ColorFn = t => LoadBar.HeatColor(t) };
-        Controls.Add(_ring);
-        _ring.BringToFront();
+        // Average-utilisation bar: the exact same control used by every temperature card,
+        // animated on the form's shared 30 fps tick via CardEntry.Bar.
+        _bar = new LoadBar { Height = UiLayout.BarHeight };
+        Controls.Add(_bar);
+
+        // Help-mode tooltips (hidden until the header's "?" turns help mode on).
+        HelpTips.Register(_glyph, "CPU core configuration (P/E cores)");
+        HelpTips.Register(_bar, "Average utilisation across all cores");
+        HelpTips.Register(_strip, "Per-core utilisation — one bar per core");
 
         SizeChanged += (s, e) => Relayout();
         Relayout();
@@ -78,31 +85,41 @@ internal sealed class CpuCoreCard : CardPanel
         int g = CardScale.L(UiLayout.GlyphSize, s);
         _glyph.Bounds = new Rectangle(w - g - pad, CardScale.L(UiLayout.GlyphTop, s), g, g);
 
-        // Per-core strip: bottom edge of the card, same inset as the temperature bar on
-        // the other cards so the two read as the same visual element.
+        // Average-utilisation bar: same element, same geometry as the temperature bar on
+        // every other card (same inset from the card bottom, same scaled height).
+        int barH = CardScale.L(UiLayout.BarHeight, s);
+        int barTop = h - CardScale.L(8, s) - barH;
+        _bar.Bounds = new Rectangle(pad + 2, barTop, Math.Max(20, w - (pad + 2) * 2), barH);
+
+        // Per-core strip: directly above the bar, separated by a small breathing gap.
         int stripH = CardScale.L(24, s);
-        _strip.Bounds = new Rectangle(pad + 2, h - CardScale.L(8, s) - stripH - CardScale.L(6, s), Math.Max(20, w - (pad + 2) * 2), stripH);
+        _strip.Bounds = new Rectangle(pad + 2, barTop - CardScale.L(6, s) - stripH, Math.Max(20, w - (pad + 2) * 2), stripH);
 
         // Big clock number: shared fit logic with the temp cards (shrinks only when the
         // card is genuinely too short), left-anchored at the padding.
         int titleBottom = CardScale.L(UiLayout.TitleTop, s) + UiLayout.TitleBandH(s, f.Title);
-        UiLayout.FitBigTemp(_big, titleBottom, _strip.Top, s, pad, reserveRing: true);
+        UiLayout.FitBigTemp(_big, titleBottom, _strip.Top, s, pad, reserveRing: false);
         _big.BringToFront();
-
-        // Ring: derived from the big label's real rendered height, left-anchored at the
-        // padding — the exact same placement rule every temp card follows.
-        UiLayout.PlaceRing(_ring, _big, _strip, s);
 
         // Detail lines top-right, under the glyph — same position as the storage/health
         // cards' read/write blocks, so the right column reads consistently.
         int subY = CardScale.L(UiLayout.GlyphTop + UiLayout.GlyphSize + 4, s);
-        var (subFont, _, _) = UiLayout.FitSubStack(f.Sub, Math.Max(0, _strip.Top - subY - CardScale.L(4, s)), lines: 2);
+        int subGap = CardScale.L(4, s);
+        var (subFont, _, _) = UiLayout.FitSubStack(f.Sub, Math.Max(0, _strip.Top - subY - subGap), lines: 2);
         _sub.Font = subFont;
         _sub.ExtraLineSpacing = CardScale.L(3, s);
         _sub.Size = new Size(0, _sub.PreferredHeight); // AutoSize refresh at the chosen font
         _subY = subY;
         _subPad = pad;
         PositionSub();
+
+        // The detail line is an optional element: when the card is genuinely too short to
+        // host it without colliding with the per-core strip (vertically) or the hero
+        // number (horizontally), hide it entirely rather than let it be sliced into
+        // fragments. At any normal card size it is always shown.
+        bool vFits = subY + _sub.PreferredHeight <= _strip.Top - subGap;
+        bool hFits = _sub.Left >= _big.Right + CardScale.L(6, s);
+        _sub.Visible = vFits && hFits;
     }
 
     /// <summary>Right-aligns the detail lines against the card edge. Must run AFTER every
@@ -113,7 +130,7 @@ internal sealed class CpuCoreCard : CardPanel
     }
 
     /// <summary>Renders one live snapshot: big clock number, detail lines, per-core
-    /// strip and the average-load ring. All inputs come from the form's Gather pass.</summary>
+    /// strip and the average-utilisation bar. All inputs come from the form's Gather pass.</summary>
     public void UpdateCores(MainForm.Snapshot s)
     {
         // Title: hardware name + the static core count lives in the title band (per the
@@ -147,16 +164,17 @@ internal sealed class CpuCoreCard : CardPanel
         else
             _strip.Clear();
 
-        // Ring: average utilisation across the samples the platform exposed.
+        // Average-utilisation bar: mean of the per-core samples the platform exposed,
+        // on the same 0→1 heat ramp as the temperature bars on every other card.
         if (s.CoreCount > 0)
         {
             double sum = 0;
             for (int i = 0; i < s.CoreCount; i++) sum += s.CoreLoads![i];
-            _ring.Value = (float)Math.Clamp(sum / s.CoreCount / 100.0, 0.0, 1.0);
+            _bar.Value = Math.Clamp(sum / s.CoreCount / 100.0, 0.0, 1.0);
         }
         else
         {
-            _ring.Value = 0;
+            _bar.Value = 0;
         }
     }
 }

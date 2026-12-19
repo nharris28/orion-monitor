@@ -48,6 +48,10 @@ internal sealed class HealthCard : CardPanel
         Controls.Add(_ring);
         _ring.BringToFront();
 
+        // Help-mode tooltips (hidden until the header's "?" turns help mode on).
+        HelpTips.Register(_ring, "Drive health (SMART) — 100% perfect, 0% failed");
+        HelpTips.Register(_glyph, "Drive health indicator");
+
         SizeChanged += (s, e) => Relayout();
         Relayout();
     }
@@ -153,8 +157,8 @@ internal sealed class HealthCard : CardPanel
             var d = _drives[i];
             string model = string.IsNullOrWhiteSpace(d.Model) ? $"drive {d.Number}" : d.Model;
             string bus = BusName(d.Health.Bus);
-            string hp = d.Health.HealthPercent is int p ? $"health {p}%" : "health n/a";
-            list.Add(string.IsNullOrEmpty(bus) ? $"{model}   ·   {hp}" : $"{model}   ·   {bus}   ·   {hp}");
+            // Health % stays out of the dropdown rows (shown on the card itself) — less clutter.
+            list.Add(string.IsNullOrEmpty(bus) ? model : $"{model}   ·   {bus}");
         }
         return list;
     }

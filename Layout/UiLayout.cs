@@ -7,7 +7,7 @@ namespace HwMonitor;
 /// Named layout constants shared by the cards and the main form,
 /// replacing the previously repeated magic numbers.
 /// </summary>
-internal static class UiLayout // named UiLayout to avoid colliding with the Control.Layout event
+internal static partial class UiLayout // named UiLayout to avoid colliding with the Control.Layout event
 {
     // ---- card interior ----
     internal const int Padding    = 14;  // card inner padding (left/right)
@@ -120,8 +120,10 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         }
 
         // Split the remaining budget: the ring gets priority, the font shrinks to fit.
-        // The font takes ~45% of a tight budget so the ring keeps a readable size even on
-        // wide-and-short cards (7+ cards in a small window).
+        // The ~45% rule keeps the ring readable on wide-and-short cards (7+ cards in a
+        // small window), but the hero must never be SMALLER than the space that genuinely
+        // remains after the ring's reservation — a wider card fills more space, it never
+        // shrinks the hero below what would actually fit.
         int budget = Math.Max(0, barTop - top - gap);
         if (budget < fontWant + ringWant)
         {
@@ -176,7 +178,7 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     /// title, glyph, temperature, sub-labels, bar and ring all grow/shrink together,
     /// so a resized card stays filled and proportioned instead of gaining dead space.
     /// </summary>
-    internal static void ScaleCard(Panel card, Label title, Glyph glyph, Label big, Label sub1, Label sub2, Label sub3, LoadBar bar, UsageRing ring)
+    internal static void ScaleCard(Panel card, Label title, Glyph glyph, Label big, Label sub1, Label sub2, Label sub3, LoadBar bar, UsageRing ring, Label? hdr = null)
     {
         int cw = card.ClientSize.Width, ch = card.ClientSize.Height;
         float s = CardScale.Factor(cw, ch);
@@ -192,7 +194,44 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
         // paints earlier-added controls IN FRONT of later ones, so its width must stop
         // before the glyph box — otherwise it covers the glyph completely (this is how
         // the CPU/RAM glyphs disappeared when the band became full-width).
-        int titleW = Math.Max(80, cw - pad * 2 - gw - CardScale.L(20, s));
+        // Header companion line (RAM's used/total GB): right-aligned just before the glyph
+        // box, centred on the title band's midline. When it has text, the title yields
+        // width so the two never collide; when empty (other cards) it stays invisible.
+        int hdrW = 0;
+        if (hdr != null)
+        {
+            hdr.Font = f.Title;
+            if (!string.IsNullOrEmpty(hdr.Text))
+            {
+                var m = TextRenderer.MeasureText(hdr.Text, hdr.Font, Size.Empty, TextFormatFlags.NoPadding);
+                // The Label lays its text out with word-wrap enabled internally, so it wraps
+                // (the wrapped tail then clips against the fixed band height) whenever the
+                // string is a couple of px wider than the label. The NoPadding measurement
+                // underestimates that requirement by 2-3px at every DPI, so size the label
+                // from the wider of the two measurements to guarantee one line always fits.
+                hdrW = Math.Max(m.Width, TextRenderer.MeasureText(hdr.Text, hdr.Font).Width);
+                int bandH = UiLayout.TitleBandH(s, f.Title);
+                // Bottom-anchor the companion line to the glyph's VISIBLE art bottom, not the
+                // title band's midline. Glyph.DrawRam renders the DIMM art at 50% of the
+                // glyph box height, vertically centred, so the visible art bottom is
+                // GlyphTop + 0.75*gh (the control's own bottom sits further down). The label
+                // centres its text CELL in its box (TextAlign=MiddleRight), but the cell is
+                // taller than the ink (leading + descender space below the baseline), so the
+                // cell box alone leaves the digits floating a few px above the art. TextInk
+                // measures the string's real ink gap so the pixel bottom of the numbers
+                // lands exactly on the pixel bottom of the DIMM art, at any DPI.
+                int artBottom = CardScale.L(GlyphTop, s) + (int)Math.Round(gh * 0.75f);
+                int gapCell = TextInk.GapBelowInk(hdr.Text, hdr.Font);
+                // The label centres the text CELL in its box, and the ink sits gapCell px
+                // ABOVE the cell bottom, so the box top must be LOWERED by gapCell (not
+                // raised) for the ink bottom to land exactly on the art bottom.
+                int hdrY = artBottom + gapCell - (m.Height + bandH) / 2;
+                hdr.Bounds = new Rectangle(cw - gw - pad - hdrW - CardScale.L(8, s),
+                                          hdrY, hdrW + CardScale.L(8, s), bandH);
+            }
+            else hdr.Bounds = Rectangle.Empty;
+        }
+        int titleW = Math.Max(80, cw - pad * 2 - gw - CardScale.L(20, s) - (hdrW > 0 ? hdrW + CardScale.L(10, s) : 0));
         title.Bounds = new Rectangle(pad, CardScale.L(TitleTop, s), titleW, UiLayout.TitleBandH(s, f.Title));
 
         glyph.Size = new Size(gw, gh);
@@ -226,219 +265,4 @@ internal static class UiLayout // named UiLayout to avoid colliding with the Con
     internal const int CollapsedHeaderH = 24; // height of the header strip when collapsed (just the chevron button)
     internal const int FooterH = 34;    // footer height
 
-    // ---- options panel buttons ----
-    internal const int BtnW   = 150;   // button width
-    internal const int BtnH   = 52;    // button height
-    internal const int BtnGap = 14;    // gap between buttons
-
-    // ---- options panel: grouped 2x2 card layout ----
-    // The Settings window stacks grouped cards (OptionCard) vertically, one category at
-    // a time. Every category renders at ONE standard scale -- 1.0 at 96 DPI, growing
-    // proportionally with the window's DPI -- so buttons, hints and spacing are identical
-    // across sections (a standardized, professional look). A section taller than the
-    // window scrolls (the host panel's AutoScroll) instead of shrinking its controls.
-    internal const int OptContentTop = 40;  // first content row Y inside a group card (below the title)
-    internal const int OptRowGap     = 12; // vertical gap between rows (design space)
-    internal const int OptBtnH       = 44; // button row height (design space)
-    internal const int OptInputW     = 64; // custom value input width (design space)
-
-    /// <summary>Natural (design-space) content height of a group card: title band + every row.</summary>
-    private static int NaturalHeight(OptionCard card)
-    {
-        var f1 = OptionsFonts.Get(1f);
-        int h = OptContentTop;
-        foreach (var row in card.Rows)
-            h += (IsHintRow(row) ? f1.Hint.Height : OptBtnH) + OptRowGap;
-        return h;
-    }
-
-    /// <summary>
-    /// The standard scale for the Settings window: 1.0 at 96 DPI, growing proportionally
-    /// with the window's DPI. Used for EVERY category so all sections share identical
-    /// button, font and spacing sizes.
-    /// </summary>
-    private static float SettingsScale(Control host)
-    {
-        int dpi = host.DeviceDpi > 0 ? host.DeviceDpi : 96;
-        return Math.Clamp(dpi / 96f, 0.9f, 2.0f);
-    }
-
-    /// <summary>
-    /// Stacks the Settings window's group cards in a single vertical column at the one
-    /// standard scale. Bubble heights are their natural content height x the scale; a
-    /// category taller than the window scrolls (the host's AutoScroll) rather than
-    /// shrinking its controls, keeping button sizes uniform across every section.
-    /// </summary>
-    internal static void LayoutSettingsStack(Panel host, OptionCard[] cards)
-    {
-        if (host is null || cards is null || cards.Length == 0) return;
-        int hw = host.ClientSize.Width;
-        if (hw <= 0) return;
-        int m = Margin, g = Gap;
-        float s = SettingsScale(host);
-
-        int cardW = Math.Max(60, hw - 2 * m);
-        int y = m;
-        for (int i = 0; i < cards.Length; i++)
-        {
-            int h = Math.Max(24, (int)Math.Round(NaturalHeight(cards[i]) * s));
-            cards[i].Bounds = new Rectangle(m, y, cardW, h);
-            LayoutOptionCard(cards[i], s);
-            y += h + g;
-        }
-    }
-
-    /// <summary>
-    /// The client height needed to show an entire category stack with no scrolling,
-    /// at the host's standard scale (top and bottom margins included).
-    /// </summary>
-    internal static int DesiredStackHeight(Control host, OptionCard[] cards)
-    {
-        if (host is null || cards is null || cards.Length == 0) return 0;
-        float s = SettingsScale(host);
-        int total = Margin;
-        foreach (var card in cards)
-            total += Math.Max(24, (int)Math.Round(NaturalHeight(card) * s)) + Gap;
-        return total;
-    }
-
-    /// <summary>
-    /// Lays out one group card's rows inside it at the caller's standard scale.
-    /// Hint-only rows stack single-line text; button rows share the row's width evenly
-    /// (any <see cref="WindowInput"/> in the row gets its own fixed width).
-    /// </summary>
-    private static void LayoutOptionCard(OptionCard card, float s)
-    {
-        int cw = card.ClientSize.Width;
-        if (cw <= 0) return;
-        var rows = card.Rows;
-
-        var f = OptionsFonts.Get(s);
-        int L(float v) => CardScale.L(v, s);
-        int pad = L(Padding);
-        int contentW = Math.Max(60, cw - pad * 2);
-        int hintH = f.Hint.Height;
-        int rowGap = L(OptRowGap);
-        int hGap = L(14);
-        int inW = L(OptInputW);
-        int y = L(OptContentTop);
-
-        foreach (var row in rows)
-        {
-            if (IsHintRow(row))
-            {
-                foreach (var c in row)
-                {
-                    var lb = (Label)c;
-                    // Fit the hint's font so the text always fits the card width —
-                    // a single-line label would otherwise clip mid-word at narrow sizes.
-                    lb.Font = OptionsFonts.FitFont(lb.Text, f.Hint.SizeInPoints, contentW - 2, bold: false);
-                    lb.Bounds = new Rectangle(pad, y, contentW, hintH);
-                }
-                y += hintH + rowGap;
-            }
-            else
-            {
-                int bh = L(OptBtnH);
-                int nInputs = 0, nButtons = 0;
-                foreach (var c in row) { if (c is WindowInput) nInputs++; else nButtons++; }
-                int bw = nButtons > 0 ? Math.Max(40, (contentW - inW * nInputs - hGap * (row.Length - 1)) / nButtons) : 0;
-                int x = pad;
-                foreach (var c in row)
-                {
-                    if (c is SegButton sb) sb.TextScale = s;
-                    else if (c is WindowInput wi) wi.TextScale = s;
-                    int w = c is WindowInput ? inW : bw;
-                    c.Bounds = new Rectangle(x, y, w, bh);
-                    x += w + hGap;
-                }
-                y += bh + rowGap;
-            }
-        }
-        card.TextScale = s;
-    }
-
-    private static bool IsHintRow(Control[] row)
-    {
-        foreach (var c in row) if (c is not Label) return false;
-        return true;
-    }
-}
-
-/// <summary>
-/// One cached font set per scale step for the Options tab, so continuous resizing does not
-/// allocate (and leak) a new font per pixel. Scale steps are rounded to 0.02 and the oldest
-/// sets are evicted once the cache grows past 10.
-/// </summary>
-internal static class OptionsFonts
-{
-    internal sealed class Set
-    {
-        public Font Hint { get; init; } = null!;
-    }
-
-    private static readonly Dictionary<float, Set> _cache = new();
-
-    // Fonts keyed by exact point size (for width-fitted text). Bounded like the scale cache.
-    private static readonly Dictionary<float, Font> _fontByPt = new();
-    private static readonly Dictionary<float, Font> _boldByPt = new();
-
-    private static Font GetFont(float pt, bool bold)
-    {
-        var cache = bold ? _boldByPt : _fontByPt;
-        float key = (float)Math.Round(pt, 2);
-        if (!cache.TryGetValue(key, out var f))
-        {
-            f = bold ? new Font("Segoe UI", key, FontStyle.Bold) : new Font("Segoe UI", key);
-            cache[key] = f;
-            if (cache.Count > 24)
-            {
-                // Evict WITHOUT disposing: live controls may still reference evicted fonts
-                // until their next layout pass. The cache stays bounded, so handles are
-                // reclaimed by the GC/finalizers without risking ObjectDisposedException.
-                cache.Clear();
-                cache[key] = f;
-            }
-        }
-        return f;
-    }
-
-    /// <summary>
-    /// Returns a cached Segoe UI font whose rendered width fits <paramref name="maxWidth"/> px.
-    /// Starts at <paramref name="basePt"/> and steps down 0.25 pt at a time, never below
-    /// 6 pt (legibility floor). This keeps option text (hints and buttons) fully visible
-    /// at every window width instead of clipping mid-word.
-    /// </summary>
-    internal static Font FitFont(string text, float basePt, int maxWidth, bool bold)
-    {
-        if (maxWidth <= 0 || string.IsNullOrEmpty(text)) return GetFont(basePt, bold);
-        float pt = basePt;
-        while (pt > 6f && TextRenderer.MeasureText(text, GetFont(pt, bold)).Width > maxWidth)
-            pt -= 0.25f;
-        return GetFont(Math.Max(6f, pt), bold);
-    }
-
-    internal static Set Get(float s)
-    {
-        float key = (float)Math.Round(s, 2);
-        if (!_cache.TryGetValue(key, out var set))
-        {
-            set = new Set
-            {
-                Hint = new Font("Segoe UI", 8.5f * key)
-            };
-            _cache[key] = set;
-            if (_cache.Count > 10)
-            {
-                // Evict WITHOUT disposing: live controls may still hold references to
-                // evicted fonts until their next layout pass, and disposing them mid-
-                // resize could throw ObjectDisposedException during paint. The cache
-                // stays bounded (<= 10 sets), so memory remains negligible and the
-                // GC/finalizers reclaim the evicted font handles.
-                _cache.Clear();
-                _cache[key] = set;
-            }
-        }
-        return set;
-    }
 }

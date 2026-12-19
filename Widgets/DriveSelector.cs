@@ -93,6 +93,12 @@ internal sealed class DriveSelector : CardPanel
         _readDot.BringToFront();
         _writeDot.BringToFront();
 
+        // Help-mode tooltips (hidden until the header's "?" turns help mode on).
+        HelpTips.Register(_glyph, "Storage drive");
+        HelpTips.Register(_ring, "Drive space used (percentage of capacity)");
+        HelpTips.Register(_bar, "Drive temperature (0–100 °C scale)");
+        HelpTips.Register(_graph, "Live read/write activity over the selected time window");
+
         SizeChanged += (s, e) => Relayout();
         Relayout();
     }
@@ -214,14 +220,10 @@ internal sealed class DriveSelector : CardPanel
         var list = new List<string>();
         for (int i = 0; i < _drives.Count; i++)
         {
-            double temp = -1;
-            foreach (var sensor in _drives[i].Sensors)
-                if (sensor.SensorType == SensorType.Temperature && sensor.Value is float tv && tv > 0
-                    && !MainForm.IsLimitName(sensor.Name ?? "")) { temp = tv; break; }
             string real = _drives[i].Name;
             string? renamed = Settings.Get("storage::" + real);
             string label = string.IsNullOrWhiteSpace(renamed) ? CleanName(real) : renamed;
-            list.Add(temp > 0 ? $"{label}   ·   {MainForm.TempStr(temp)}" : label);
+            list.Add(label);
         }
         return list;
     }
@@ -232,7 +234,7 @@ internal sealed class DriveSelector : CardPanel
         _drives.Clear();
         _picker.SetItems(new List<string>
         {
-            "SSD 990 PRO 4TB   ·   " + MainForm.TempStr(29),
+            "SSD 990 PRO 4TB",
             "NVMe SK hynix 256GB",
             "SSD 870 EVO 2TB"
         }, 0);
