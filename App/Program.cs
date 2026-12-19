@@ -247,7 +247,11 @@ internal static class Program
         var timer = new System.Windows.Forms.Timer { Interval = 650 };
         timer.Tick += (s, e) =>
         {
-            if (step >= frames.Length) { timer.Stop(); Application.Exit(); return; }
+            // form.Close(), NOT Application.Exit(): Exit() enumerates WinForms' internal
+            // form collection while our close handlers (e.g. MainForm.OnFormClosing closing
+            // the settings window) mutate it mid-enumeration -> InvalidOperationException.
+            // Closing the form lets Application.Run(form) below return naturally instead.
+            if (step >= frames.Length) { timer.Stop(); form.Close(); return; }
             int fw = frames[step].Item1, fh = frames[step].Item2;
             bool opts = frames[step].Item3;
             form.ClientSize = new System.Drawing.Size(fw, fh);
@@ -347,7 +351,7 @@ internal static class Program
             g.CopyFromScreen(r.Location, System.Drawing.Point.Empty, r.Size);
             bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             System.Console.WriteLine($"shot {path} winRect={{L={r.Left},T={r.Top},W={r.Width},H={r.Height}}} clientSize={form.ClientSize} dpi={form.DeviceDpi}");
-            Application.Exit();
+            form.Close(); // see RenderFrames: avoids Application.Exit() enumeration crash
         };
         timer.Start();
         Application.Run(form);
@@ -389,7 +393,7 @@ internal static class Program
                 System.Console.WriteLine("rendered addmenu " + path);
             }
             else System.Console.WriteLine("add menu did not open");
-            Application.Exit();
+            form.Close(); // see RenderFrames: avoids Application.Exit() enumeration crash
         };
         timer.Start();
         Application.Run(form);
@@ -419,7 +423,7 @@ internal static class Program
                 System.Console.WriteLine("rendered popup " + path);
             }
             else System.Console.WriteLine("popup did not open");
-            Application.Exit();
+            form.Close(); // see RenderFrames: avoids Application.Exit() enumeration crash
         };
         timer.Start();
         Application.Run(form);

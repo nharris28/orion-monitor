@@ -4,7 +4,7 @@
 
 #define MyAppName    "Orion Monitor"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.2"
+  #define MyAppVersion "1.5.3"
 #endif
 #define MyAppPublisher "Orion Watches"
 #define MyAppExeName "OrionMonitor.exe"
@@ -122,6 +122,25 @@ begin
     Result := FileExists(ExpandConstant('{sys}\PawnIOLib.dll'));
 end;
 
+// Launches the bundled PawnIO setup and waits for it to finish.
+//
+// PawnIO installs a kernel-mode driver, so its own manifest requests elevation
+// (requireAdministrator). This installer runs per-user (PrivilegesRequired=
+// lowest), i.e. without elevation, and a plain Exec of an elevation-required
+// program from a non-elevated process fails outright: CreateProcess cannot
+// raise the UAC prompt on its own. ShellExecAsOriginalUser with the 'runas'
+// verb goes through ShellExecuteEx instead, which makes Windows show the
+// elevation prompt. So: try the direct launch first (it succeeds when this
+// installer happens to be elevated already), then fall back to the elevated
+// launch.
+function LaunchPawnIOSetup(var ExitCode: Integer): Boolean;
+begin
+  Result := Exec(ExpandConstant('{tmp}\PawnIO_setup-2.2.0.exe'), '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode);
+  if not Result then
+    Result := ShellExecAsOriginalUser('runas', ExpandConstant('{tmp}\PawnIO_setup-2.2.0.exe'), '', '',
+                SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode);
+end;
+
 procedure OfferPawnIOInstall;
 var
   ResultCode: Integer;
@@ -130,21 +149,34 @@ begin
   if MsgBox('Orion Monitor uses a small, official sensor driver called PawnIO ' #13#10 +
             'to read CPU and memory temperatures.' #13#13 +
             'It does not appear to be installed on this PC.' #13#13 +
+            'Installing the driver needs administrator permission (Windows will ask).' #13#13 +
             'Install the sensor driver now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
   begin
     ExtractTemporaryFile('PawnIO_setup-2.2.0.exe');
-    if not Exec(ExpandConstant('{tmp}\PawnIO_setup-2.2.0.exe'), '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) then
-      MsgBox('Could not start the PawnIO installer.' #13#13 +
-             'You can install it manually from github.com/namazso/PawnIO.Setup — ' #13#10 +
-             'CPU and memory temperatures stay unavailable until it is installed.',
-             mbError, MB_OK)
-    else if ResultCode <> 0 then
+
+    if not LaunchPawnIOSetup(ResultCode) then
+    begin
+      // Could not be started at all (elevation declined, or security software
+      // blocked it). Offer the manual route instead of a dead end.
+      if MsgBox('Could not start the PawnIO installer.' #13#13 +
+                'CPU and memory temperatures stay unavailable until the sensor driver is installed.' #13#13 +
+                'Open the download page so it can be installed manually?',
+                mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
+      begin
+        ResultCode := 0;
+        ShellExecAsOriginalUser('open', 'https://github.com/namazso/PawnIO.Setup/releases', '', '',
+          SW_SHOWNORMAL, ewNoWait, ResultCode);
+      end;
+      Exit;
+    end;
+
+    if ResultCode <> 0 then
     begin
       MsgBox('The PawnIO installer finished with an error (code ' + IntToStr(ResultCode) + ').', mbError, MB_OK);
       if not MsgBox('CPU and memory temperatures will stay unavailable without the sensor driver.' #13#13 +
                     'Try installing it again now?', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
         Exit;
-      if Exec(ExpandConstant('{tmp}\PawnIO_setup-2.2.0.exe'), '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      if LaunchPawnIOSetup(ResultCode) and (ResultCode = 0) then
         Exit;
       MsgBox('You can install the sensor driver any time from github.com/namazso/PawnIO.Setup.', mbInformation, MB_OK);
     end;

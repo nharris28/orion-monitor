@@ -1,3 +1,12 @@
+## Orion Monitor 1.5.3
+
+**Fixes**
+- The installer's offer to install the PawnIO sensor driver (needed for CPU and memory temperatures) now works on machines where that driver is missing. It asks Windows for administrator permission so the driver installer can run, instead of failing with "Could not start the PawnIO installer".
+- If the permission prompt is declined or blocked by security software, the installer now offers to open the PawnIO download page in your browser, so there is always a working path to install the driver.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.5.3.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.5.2
 
 **Fixes**
