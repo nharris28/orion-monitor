@@ -9,10 +9,13 @@ namespace HwMonitor;
 /// </summary>
 public sealed class ElevationDialog : Form
 {
-    private const int Bg   = 0x12;
-    private const int Card = 0x1C;
-    private const int Line = 0x2A;
-    private const int Hi   = 0xE8;
+    // Palette aliases to the shared Theme (DRY rule #2 — single source of truth).
+    // Note: the card shade was previously a local 0x1C; it now matches Theme.Card (0x18)
+    // so the elevation dialog is consistent with the rest of the app.
+    private static readonly Color Bg   = Theme.Bg;
+    private static readonly Color Card = Theme.Card;
+    private static readonly Color Line = Theme.Line;
+    private static readonly Color Hi   = Theme.Hi;
 
     public ElevationDialog()
     {
@@ -23,8 +26,8 @@ public sealed class ElevationDialog : Form
         MinimizeBox = false;
         ShowIcon = true;
         try { var ic = MainForm.LoadIcon(); if (ic != null) Icon = ic; } catch { }
-        BackColor = Color.FromArgb(Bg, Bg, Bg);
-        ForeColor = Color.FromArgb(Hi, Hi, Hi);
+        BackColor = Bg;
+        ForeColor = Hi;
         var f = new Font("Segoe UI", 9.75f);
         Font = f;
         DoubleBuffered = true;
@@ -40,7 +43,7 @@ public sealed class ElevationDialog : Form
             AutoSize = true,
             Location = new Point(margin, margin),
             MaximumSize = new Size(innerW, 0),
-            ForeColor = Color.FromArgb(Hi, Hi, Hi),
+            ForeColor = Hi,
             BackColor = Color.Transparent,
             Text = labelTxt
         };
@@ -77,11 +80,11 @@ public sealed class ElevationDialog : Form
             Size = new Size(w, 34),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false,
-            ForeColor = Color.FromArgb(Hi, Hi, Hi),
-            BackColor = Color.FromArgb(primary ? 0x30 : Card, primary ? 0x30 : Card, primary ? 0x30 : Card),
+            ForeColor = Hi,
+            BackColor = primary ? Theme.Hover : Card,
             Font = new Font("Segoe UI", 9.75f, FontStyle.Regular)
         };
-        b.FlatAppearance.BorderColor = Color.FromArgb(Line, Line, Line);
+        b.FlatAppearance.BorderColor = Line;
         b.FlatAppearance.BorderSize = 1;
         b.FlatAppearance.MouseOverBackColor = Theme.Hover;
         return b;

@@ -47,7 +47,7 @@ internal sealed class CpuCoreCard : CardPanel
         // Hero number: the CPU's highest live effective clock in GHz (or "–" when the
         // platform exposes no per-core clock sensors — true on many Intel systems,
         // where the clocks live behind a ring-0 API LHM cannot read).
-        _big = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, 30f), ForeColor = Theme.Hi, BackColor = Theme.Card };
+        _big = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, Theme.BigTempPt), ForeColor = Theme.Hi, BackColor = Theme.Card };
         Controls.Add(_big);
 
         _sub = new SpacedLabel { Text = "", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };

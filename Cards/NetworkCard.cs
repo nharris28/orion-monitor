@@ -97,7 +97,7 @@ internal sealed class NetworkCard : CardPanel
             SecondarySeriesColor = UploadColor,
             WindowSeconds = Settings.GetNetWindow(),
             ShowYAxis = true,
-            AxisLabel = NetAxisLabel
+            AxisLabel = RateFmt.Axis
         };
         Controls.Add(_graph);
         _tip.SetToolTip(_graph, "green = download · violet = upload");
@@ -497,7 +497,7 @@ internal sealed class NetworkCard : CardPanel
 
         if (_havePrev)
         {
-            SetRatesText(RateStr(_dl), RateStr(_ul));
+            SetRatesText(RateFmt.Rate(_dl), RateFmt.Rate(_ul));
             _graph.Push((float)_dl, (float)_ul);
         }
         else
@@ -506,7 +506,7 @@ internal sealed class NetworkCard : CardPanel
         }
 
         long sp = LinkSpeed(sel);
-        _link.Text = "link " + (sp > 0 ? RateStr(sp) : "–");
+        _link.Text = "link " + (sp > 0 ? RateFmt.Rate(sp) : "–");
         AlignRatesGlyphs();
     }
 
@@ -601,28 +601,8 @@ internal sealed class NetworkCard : CardPanel
         return sp;
     }
 
-    private static string RateStr(double bps)
-    {
-        if (bps <= 0) return "0 B/s";
-        string[] units = { "B/s", "KB/s", "MB/s", "GB/s" };
-        double v = bps;
-        int u = 0;
-        while (v >= 1000 && u < units.Length - 1) { v /= 1000; u++; }
-        return u == 0 ? $"{v:0} {units[u]}" : $"{v:0.#} {units[u]}";
-    }
-
-    /// <summary>Formats a graph tick value (bytes per second) for the network card's
-    /// Y axis, in the same units the readout lines use. Unlike RateStr this keeps the
-    /// "0" on the bottom tick and never rounds a real tick away to mush.</summary>
-    private static string NetAxisLabel(double v)
-    {
-        if (v <= 0) return "0";
-        string[] units = { "B/s", "KB/s", "MB/s", "GB/s" };
-        double x = v;
-        int u = 0;
-        while (x >= 1000 && u < units.Length - 1) { x /= 1000; u++; }
-        return $"{x:0.##} {units[u]}";
-    }
+    // Byte-rate formatting now lives in Layout/RateFmt.cs (single source of truth,
+    // DRY rule #2) — shared with DriveSelector's throughput readout.
 
     /// <summary>Multi-line network summary for the diagnostics export.</summary>
     internal static string DescribeNetwork()

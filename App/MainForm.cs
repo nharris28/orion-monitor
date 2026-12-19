@@ -255,7 +255,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         // the title band. Empty text on cards that don't use it, so ScaleCard leaves it invisible.
         hdrL = new Label { Text = "", AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 8f), ForeColor = Lo, BackColor = Card };
         var glyph = new Glyph { Kind = kind, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), Location = new Point(card.Width - UiLayout.GlyphSize - UiLayout.Padding, UiLayout.GlyphTop), BackColor = Card };
-        big = new Label { Text = "–", AutoSize = true, Font = new Font(LightFace, 30f), ForeColor = Hi, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop), BackColor = Card };
+        big = new Label { Text = "–", AutoSize = true, Font = new Font(LightFace, Theme.BigTempPt), ForeColor = Hi, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop), BackColor = Card };
         sub1 = MakeSubLabel(); sub1.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub1Top, card.Width - 28, UiLayout.SubHeight);
         sub2 = MakeSubLabel(); sub2.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub2Top, card.Width - 28, UiLayout.SubHeight);
         sub3 = MakeSubLabel(); sub3.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub3Top, card.Width - 28, UiLayout.SubHeight);

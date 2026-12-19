@@ -30,5 +30,13 @@ internal static class Theme
     // dormant glyphs can never drift to a different shade again.
     internal static readonly Color GlyphInk = Color.FromArgb(0x8A, 0x8A, 0x8A);
 
+    // The brighter grey used for the P/E core divider lines on the clock card.
+    // (Was a bare 0x5A literal in Cards/CoreStrip.cs — DRY rule #2.)
+    internal static readonly Color Divider = Color.FromArgb(0x5A, 0x5A, 0x5A);
+
+    // The headline "big temp" readout point size shared by every card. Was a bare
+    // 30f literal in five places — DRY rule #2 (single source of truth).
+    internal const float BigTempPt = 30f;
+
     internal static readonly FontFamily LightFace = new("Segoe UI Light");
 }

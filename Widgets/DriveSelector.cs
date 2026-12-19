@@ -72,7 +72,7 @@ internal sealed class DriveSelector : CardPanel
         _graph = new IoGraph { BackColor = Theme.Card };
         Controls.Add(_graph);
 
-        _bigTemp = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, 30f), ForeColor = Theme.Hi, BackColor = Theme.Card, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop) };
+        _bigTemp = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, Theme.BigTempPt), ForeColor = Theme.Hi, BackColor = Theme.Card, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop) };
         Controls.Add(_bigTemp);
         _ring.BringToFront();
 
@@ -469,15 +469,13 @@ internal sealed class DriveSelector : CardPanel
     }
 
     // LibreHardwareMonitor reports storage throughput in bytes/s (the WMI DiskBytesPerSec counter).
-    // Scale it to a human-friendly unit so a 990 PRO at ~7 GB/s reads "7.0 GB/s", not a raw 7,000,000,000.
+    // The unit ladder itself is shared via Layout/RateFmt.cs (DRY rule #2); this wrapper
+    // only adds the drive-specific zero/negative policies.
     private static string IoRate(float bytesPerSec)
     {
         if (bytesPerSec < 0f) return "–";
-        double b = bytesPerSec;
-        if (b >= 1_000_000_000) return $"{b / 1_000_000_000:0.##} GB/s";
-        if (b >= 1_000_000) return $"{b / 1_000_000:0.##} MB/s";
-        if (b >= 1_000) return $"{b / 1_000:0.##} KB/s";
-        return $"{b:0} B/s";
+        if (bytesPerSec == 0f) return "0 B/s"; // idle drives show units, not a bare zero
+        return RateFmt.Axis(bytesPerSec);
     }
 
     private static string IoPct(float v)

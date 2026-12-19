@@ -28,7 +28,7 @@ internal sealed class CoreStrip : Control
 
     // Cached brushes — allocating SolidBrush per paint every frame churns the GC.
     private readonly SolidBrush _trackBrush = new(Theme.Surface);
-    private readonly SolidBrush _dividerBrush = new(Color.FromArgb(0x5A, 0x5A, 0x5A));
+    private readonly SolidBrush _dividerBrush = new(Theme.Divider);
 
     public CoreStrip()
     {

@@ -60,7 +60,7 @@ internal sealed class GpuSelector : CardPanel
         Controls.Add(_ring);
         _ring.Anchor = AnchorStyles.Top;
 
-        _bigTemp = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, 30f), ForeColor = Theme.Hi, BackColor = Theme.Card, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop) };
+        _bigTemp = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, Theme.BigTempPt), ForeColor = Theme.Hi, BackColor = Theme.Card, Location = new Point(UiLayout.Padding, UiLayout.BigTempTop) };
         Controls.Add(_bigTemp);
 
         _hot = new Label { Text = "", AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card, Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub1Top, 332, UiLayout.SubHeight) };

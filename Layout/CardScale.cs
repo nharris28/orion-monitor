@@ -97,7 +97,7 @@ internal static class ScaledFonts
             set = new Set
             {
                 Title = new Font("Segoe UI", 8f * key),
-                Big = new Font(Theme.LightFace, 30f * key),
+                Big = new Font(Theme.LightFace, Theme.BigTempPt * key),
                 Sub = new Font("Segoe UI", 9f * key)
             };
             _cache[key] = set;
