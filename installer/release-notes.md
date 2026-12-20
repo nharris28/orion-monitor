@@ -1,3 +1,16 @@
+## Orion Monitor 1.6.0
+
+**New**
+- The RAM card now draws a map of your motherboard's physical memory slots, with each slot's channel name (A1/B1/A2/B2 style) beneath it.
+- Filled slots appear as solid blocks labelled with that stick's capacity (e.g. "16 GB"); empty slots stay hollow - so you can see at a glance how much memory is installed and which slots are free for an upgrade.
+- The map reads the board's own firmware table, so it reflects the actual hardware rather than an estimate.
+
+**Note**
+- The installer is larger than previous releases (~66 MB): it now truly bundles the .NET runtime, as the README has always described, so nothing else needs to be installed on the target machine.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.6.0.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.5.3
 
 **Fixes**

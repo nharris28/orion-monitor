@@ -266,7 +266,19 @@ public sealed partial class MainForm : Form, IMessageFilter
         ring = new UsageRing { Size = new Size(UiLayout.RingSize, UiLayout.RingSize), Location = new Point(UiLayout.Padding, UiLayout.RingTop) };
         var ringRef = ring;
 
+        // RAM slot population map (RAM card only): one cell per socket the
+        // firmware's SMBIOS Type 17 table reports — vacant sockets as hollow
+        // outlines, filled sockets as eased-in blocks with their capacity above
+        // and the channel name beneath. ScaleCard places it in the dead zone
+        // right of the temperature readout on every resize.
+        RamSlots? slots = kind == GlyphKind.Ram ? new RamSlots() : null;
+
         card.Controls.AddRange(new Control[] { titleL, glyph, big, sub1, sub2, sub3, bar, ring, hdrL });
+        if (slots != null) card.Controls.Add(slots);
+        // WinForms paints earlier-added controls IN FRONT of later ones, so a
+        // last-added slot map would sit BEHIND the full-width sub-labels and be
+        // invisible. Bring it to the front like the ring (its band starts below
+        // the glyph/title row, so it can never occlude them).
         glyph.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         sub1.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         sub2.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -274,9 +286,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         bar.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         ringRef.Anchor = AnchorStyles.Top;
         ringRef.BringToFront();
+        if (slots != null) slots.BringToFront();
         // Scale the whole card interior (text, glyph, ring, bar) with its size on every resize.
         Panel cCard = card; Label cTitle = titleL, cBig = big, cS1 = sub1, cS2 = sub2, cS3 = sub3, cHdr = hdrL; Glyph cGlyph = glyph; LoadBar cBar = bar;
-        Action layout = () => UiLayout.ScaleCard(cCard, cTitle, cGlyph, cBig, cS1, cS2, cS3, cBar, ringRef, cHdr);
+        Action layout = () => UiLayout.ScaleCard(cCard, cTitle, cGlyph, cBig, cS1, cS2, cS3, cBar, ringRef, cHdr, slots);
         relayout = layout;
         card.SizeChanged += (s, e) => layout();
         layout();
@@ -295,6 +308,7 @@ public sealed partial class MainForm : Form, IMessageFilter
             HelpTips.Register(glyph, "Installed memory modules");
             HelpTips.Register(ring, "RAM used as a percentage of total");
             HelpTips.Register(bar, "Hottest DRAM module temperature (0–100 °C scale)");
+            if (slots != null) HelpTips.Register(slots, "RAM slot map — every socket the board reports; filled slots show their capacity above and the channel name beneath");
         }
 
         return card;

@@ -102,6 +102,27 @@ internal static class Dump
                     Log($"    {s.SensorType,-13} {s.Name,-45} {val}");
                 }
             }
+
+            // SMBIOS Type 17 (memory devices): one line per socket the firmware
+            // enumerates — the exact strings the RAM card slot map renders. Size
+            // 0 = vacant socket per the SMBIOS spec. Isolated: a board that fails
+            // SMBIOS access must not abort the rest of the dump.
+            try
+            {
+                var devs = computer.SMBios?.MemoryDevices;
+                if (devs is null) Log("=== SMBios MemoryDevices: table unavailable");
+                else
+                {
+                    Log($"=== SMBios MemoryDevices: {devs.Length} socket(s)");
+                    for (int i = 0; i < devs.Length; i++)
+                    {
+                        var d = devs[i];
+                        Log($"    [{i}] locator='{d.DeviceLocator}' bank='{d.BankLocator}' sizeMB={d.Size} " +
+                            $"speed={d.Speed} cfgSpeed={d.ConfiguredSpeed} mfr='{d.ManufacturerName}' pn='{d.PartNumber}'");
+                    }
+                }
+            }
+            catch (Exception ex) { Log($"=== SMBios MemoryDevices: ERROR {ex.Message}"); }
         }
         finally
         {

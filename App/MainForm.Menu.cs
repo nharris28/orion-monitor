@@ -61,6 +61,7 @@ public sealed partial class MainForm
         entry.Panel = MakeCard(id, kind, out Label titleL, out Label big, out Label sub1, out Label sub2, out Label sub3, out LoadBar bar, out UsageRing ring, out Label hdrL, out Action relayout);
         entry.Title = titleL; entry.Hdr = hdrL; entry.Relayout = relayout; entry.Big = big; entry.Sub1 = sub1; entry.Sub2 = sub2; entry.Sub3 = sub3;
         entry.Bar = bar; entry.Ring = ring;
+        entry.Slots = entry.Panel.Controls.OfType<RamSlots>().FirstOrDefault(); // RAM cards only; null for CPU
         // Right-click the title to rename it; the name is remembered across launches.
         titleL.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) RenameCardTitle(titleL, id, titleL.Text, n => titleL.Text = n); };
         return entry;

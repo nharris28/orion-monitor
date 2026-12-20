@@ -28,6 +28,7 @@ internal sealed class CardEntry
     public LoadBar? Bar;
     public UsageRing? Ring;
     public CoreStrip? Strip;
+    public RamSlots? Slots; // RAM slot population map (RAM cards only); null elsewhere
 }
 
 /// <summary>

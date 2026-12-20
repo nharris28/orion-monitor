@@ -4,7 +4,7 @@
 
 #define MyAppName    "Orion Monitor"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.3"
+  #define MyAppVersion "1.6.0"
 #endif
 #define MyAppPublisher "Orion Watches"
 #define MyAppExeName "OrionMonitor.exe"

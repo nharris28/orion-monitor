@@ -178,7 +178,7 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
     /// title, glyph, temperature, sub-labels, bar and ring all grow/shrink together,
     /// so a resized card stays filled and proportioned instead of gaining dead space.
     /// </summary>
-    internal static void ScaleCard(Panel card, Label title, Glyph glyph, Label big, Label sub1, Label sub2, Label sub3, LoadBar bar, UsageRing ring, Label? hdr = null)
+    internal static void ScaleCard(Panel card, Label title, Glyph glyph, Label big, Label sub1, Label sub2, Label sub3, LoadBar bar, UsageRing ring, Label? hdr = null, RamSlots? slots = null)
     {
         int cw = card.ClientSize.Width, ch = card.ClientSize.Height;
         float s = CardScale.Factor(cw, ch);
@@ -254,6 +254,21 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
         sub3.Bounds = new Rectangle(pad, subY + 2 * subPitch, cw - pad * 2, subBoxH);
 
         bar.Bounds = new Rectangle(pad + 2, barTop, cw - (pad + 2) * 2, bh);
+
+        // RAM slot population map (RAM card only): fills the dead zone to the RIGHT
+        // of the temperature readout — from just past the widest temp digits (and
+        // always clear of the ring, whose X is fixed at the padding and whose width
+        // never exceeds the scaled RingSize) to the right padding, spanning the
+        // sub-label band down to the bar. Hidden on pathologically small cards.
+        if (slots != null)
+        {
+            slots.Font = f.Sub;
+            int left = Math.Max(big.Right, pad + CardScale.L(UiLayout.RingSize, s)) + CardScale.L(12, s);
+            int bottom = barTop - CardScale.L(4, s);
+            int w = cw - pad - left, h = bottom - subY;
+            slots.Visible = w > 40 && h > 8;
+            slots.Bounds = new Rectangle(left, subY, Math.Max(0, w), Math.Max(0, h));
+        }
 
         PlaceRing(ring, big, bar, s);
     }

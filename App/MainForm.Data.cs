@@ -77,6 +77,7 @@ public sealed partial class MainForm
 
         if (openError != null)
         {
+            ErrLog("engine-open", openError); // visible in %TEMP%\orion_err.txt - e.g. mismatched runtime assemblies in the deploy folder
             try { computer.Close(); } catch { } // release any partially-opened native handles rather than relying on GC
             Interlocked.Exchange(ref _consecutiveFailures, 0); // re-arm: allow the next failure cycle to retry
             try { if (!IsDisposed) Invoke(() => SetStatus("sensors unavailable", false)); } catch { /* form is closing */ }
@@ -194,10 +195,11 @@ public sealed partial class MainForm
                 }
                 snap = Gather(computer);
             }
-            catch
+            catch (Exception ex)
             {
                 ok = false;
                 message = "update failed";
+                ErrLog("gather", ex); // silent-swallow diagnostics: see %TEMP%\orion_err.txt
                 HandleGatherFailure();
             }
 
@@ -217,7 +219,7 @@ public sealed partial class MainForm
                     // Apply and status are guarded independently so one failure can't freeze the
                     // refresh, and _busy is ALWAYS reset -- otherwise a single throw would make
                     // every later tick early-return and the readouts would appear stuck.
-                    try { if (ok) Apply(snap); } catch { }
+                    try { if (ok) Apply(snap); } catch (Exception ex) { ErrLog("apply", ex); }
                     try { SetStatus(message, ok); } catch { }
                     _busy = false;
                 });
@@ -252,6 +254,10 @@ public sealed partial class MainForm
         // Used/total physical GB from the OS (GlobalMemoryStatusEx) — generation-agnostic,
         // identical source on DDR4 and DDR5 systems.
         public double RamUsedGb, RamTotalGb;
+        // Per-slot population map from the firmware's SMBIOS Type 17 table (static
+        // firmware data; null when the table is unavailable). SizeMB: 0 = vacant,
+        // 0xFFFF = unknown, otherwise the stick's capacity in MB.
+        internal RamDimm[]? RamDimms;
         // Per-core data for the CPU Core & Clock card. CoreLoads points at a form-owned
         // reusable buffer — only the first CoreCount entries are valid, and the buffer is
         // never resized or refilled until the next tick (the _busy guard serialises ticks).
@@ -473,6 +479,13 @@ public sealed partial class MainForm
         // including boards (e.g. older AMD + DDR4) with no usable DRAM temperature sensor.
         if (SysMemory.TryGet(out double memUsed, out double memTotal))
         { s.RamUsedGb = memUsed; s.RamTotalGb = memTotal; }
+        // Per-slot RAM population map (SMBIOS Type 17 via LHM — the same table the
+        // card title summarises). Static firmware data; the widget ignores identical
+        // models, so re-reading each tick costs only the array walk. Guarded: SMBIOS
+        // access can fail on boards/permission levels where the rest of the gather
+        // works fine, and a slot-map failure must never take down every card.
+        try { s.RamDimms = RamSlots.FromMemoryDevices(computer.SMBios?.MemoryDevices); }
+        catch (Exception ex) { s.RamDimms = null; ErrLog("smbios-memory-devices", ex); }
 
         // ---- Motherboard fallback (cross-platform robustness) -------------------
         // AMD Ryzen boards -- and many others -- publish the CPU package temperature
@@ -598,6 +611,7 @@ public sealed partial class MainForm
 
         foreach (var re in FindCards("ram"))
         {
+            try { re.Slots?.SetModel(s.RamDimms); } catch (Exception ex) { ErrLog("ram-slots", ex); }
             re.Big!.Text = s.RamTempMax > 0 ? TempStr(s.RamTempMax) : "–";
             re.Sub1!.Text = "";
             re.Sub2!.Text = "";
@@ -644,6 +658,7 @@ public sealed partial class MainForm
             any |= entry.Bar?.Animate() ?? false;
             any |= entry.Ring?.Animate() ?? false;
             any |= entry.Strip?.Animate() ?? false;
+            any |= entry.Slots?.Animate() ?? false;
         }
         if (!any) _animTimer.Stop();
     }
@@ -672,6 +687,9 @@ public sealed partial class MainForm
         {
             CpuTemp = 52, CpuCoreMax = 58, CpuCoreAvg = 47, CpuVolt = 1.18, CpuPower = 41, CpuLoad = 33,
             RamLoad = 84, RamUsedGb = 18.4, RamTotalGb = 32.0,
+            // Slot-map QA model: two populated 16 GB sticks + two vacant sockets,
+            // in the board-silkscreen order a dual-channel install actually uses.
+            RamDimms = new[] { new RamDimm("A1", 16384), new RamDimm("B1", 16384), new RamDimm("A2", 0), new RamDimm("B2", 0) },
             CoreLoads = new float[] { 92, 87, 45, 12, 95, 8, 88, 3, 91, 6, 85, 11, 90, 5, 86, 9, 89, 7, 84, 10 },
             CoreCount = 20, CoresHybrid = true, CoreHybridP = 8, CoreHybridE = 12,
             ClockMaxMHz = 5600, ClockPavgMHz = 5200, ClockEavgMHz = 4100, ClockAvgMHz = 4800,

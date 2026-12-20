@@ -16,6 +16,34 @@ public sealed partial class MainForm
     // Drag log (OFF by default, session-only): when enabled, card drag/move events are
     // appended to a small diagnostic file. Off = zero writes, no mouse tracking at all.
     private bool _dragLogEnabled;
+
+    // Exception trace (always on, tiny): every swallowed exception on the data path
+    // (gather/apply) is appended to %TEMP%\orion_err.txt. The polling loop deliberately
+    // swallows exceptions so one bad sensor can never kill the app -- but total silence
+    // made "no cards load" undiagnosable in the field. Capped at 256 KB (rotated once)
+    // so a persistently failing path can never grow the file without bound.
+    private static readonly object _errLogLock = new();
+    private static void ErrLog(string context, Exception? ex)
+    {
+        try
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "orion_err.txt");
+            lock (_errLogLock)
+            {
+                try
+                {
+                    if (System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 256 * 1024)
+                        System.IO.File.Move(path, path + ".old", true);
+                }
+                catch { }
+                System.IO.File.AppendAllText(path,
+                    DateTime.Now.ToString("HH:mm:ss") + "  " + context
+                    + (ex is null ? "" : "  " + ex.GetType().Name + ": " + ex.Message) + "\n");
+            }
+        }
+        catch { } // logging must never affect the app
+    }
+
     private readonly string _logPath = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Orion Monitor", "orion.log");
