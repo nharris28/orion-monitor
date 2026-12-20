@@ -7,6 +7,7 @@
 
 **Note**
 - The installer is larger than previous releases (~66 MB): it now truly bundles the .NET runtime, as the README has always described, so nothing else needs to be installed on the target machine.
+- The "?" help button next to the settings gear now uses the app's own bold typeface, so it reads clearly as a question mark instead of a vaguely drawn shape.
 
 **Download & Install**
 Unzip OrionMonitorSetup-1.6.0.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
