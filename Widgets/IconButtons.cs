@@ -292,6 +292,8 @@ internal sealed class HelpButton : Panel
     private readonly Action _onClick;
     private bool _hover;
     private bool _active; // true = help mode on: the "?" stays lit
+    private Font? _qFont;      // the type-set "?", cached by em size (see OnPaint)
+    private float _qFontPx;
 
     public HelpButton(Action onClick)
     {
@@ -340,35 +342,40 @@ internal sealed class HelpButton : Panel
         float r = 5.2f * s;
         g.DrawEllipse(pen, 8f * s - r, 8f * s - r, 2 * r, 2 * r);
 
-        // The "?" itself: one continuous stroke — a hook that opens at the lower-left,
-        // sweeps clockwise over the top and down the right side, curls inward and flows
-        // straight into the stem — with a dot beneath. Built as cubic Béziers so the
-        // hook-to-stem transition is tangent-continuous at every joint (no seams).
-        // The whole glyph is drawn at a uniform fraction (k) of the design space around
-        // the circle's centre, so it sits inside the ring with the circled-X button's
-        // breathing room (~1.5 design units of clearance) instead of touching it.
-        const float k = 0.70f;
-        PointF G(float x, float y) => new PointF((8f + (x - 8f) * k) * s, (8f + (y - 8f) * k) * s);
-
-        using (var path = new GraphicsPath())
+        // The "?" itself: a real type-set glyph from the app's typeface (Theme.LightFace,
+        // the same Segoe UI Light used everywhere else) — not a hand-drawn path, so it
+        // reads unmistakably as the punctuation mark. FontStyle.Bold synthetically
+        // emboldens it (the Light family has no true bold face) so the mark carries
+        // enough ink to match the ring's pen weight at small sizes. The em size is
+        // derived from the design-space scale (s) and cached by size so repaints
+        // never allocate fonts.
+        float em = 9.0f * s;
+        if (_qFont == null || Math.Abs(em - _qFontPx) > 0.01f)
         {
-            // Hook: circle centred (8, 6.2), radius 2.2, opening at ~7-8 o'clock.
-            var p0 = G(6.31f, 7.61f); // free end of the stroke (lower-left)
-            var pB = G(8.00f, 4.00f); // top of the hook
-            var pC = G(10.2f, 6.2f);  // right of the hook, at hook-centre height
-            var pD = G(8.00f, 8.6f);  // stem top, where the curl becomes vertical
-
-            path.AddBezier(p0, G(5.9f, 5.8f), G(6.5f, 4.0f), pB);
-            path.AddBezier(pB, G(9.5f, 4.0f), G(10.2f, 4.9f), pC);
-            path.AddBezier(pC, G(10.2f, 7.4f), G(8.0f, 7.9f), pD);
-            path.AddLine(pD, G(8.0f, 9.4f)); // the stem
-
-            g.DrawPath(pen, path);
+            _qFont?.Dispose();
+            _qFont = new Font(Theme.LightFace, em, FontStyle.Bold, GraphicsUnit.Pixel);
+            _qFontPx = em;
         }
 
-        // The dot: a small filled circle below the stem, with a clear gap above it.
-        float dr = 0.8f * k * s;
-        PointF dot = G(8.0f, 11.5f);
-        g.FillEllipse(Gfx.Brush(ink), dot.X - dr, dot.Y - dr, 2 * dr, 2 * dr);
+        using (var sf = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap
+        })
+        {
+            // Centred on the ring's centre (8s, 8s), nudged down slightly: a "?" glyph
+            // sits on the baseline with empty descent space below it, so pure box
+            // centring would float the mark a touch high inside the circle.
+            float nudge = 0.55f * s;
+            g.DrawString("?", _qFont, Gfx.Brush(ink),
+                        new RectangleF(8f * s - Width, 8f * s - Height + nudge, Width * 2f, Height * 2f), sf);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _qFont?.Dispose();
+        base.Dispose(disposing);
     }
 }
