@@ -14,12 +14,22 @@ version first). Draft it as part of the release checklist — never an afterthou
 1. **Decide the new version** `X.Y.Z` (semantic: major = breaking/structural, minor = new features, patch = fixes/tweaks).
 2. **Bump `HwMonitor.csproj`** → `<Version>X.Y.Z</Version>` — the app's single source of truth; the in-app "Check for updates" feature compares against this.
 3. **Bump `OrionMonitor.iss`** → `MyAppVersion` define (installer version + output filename).
-4. **Build the installer** with Inno Setup → `OrionMonitorSetup-X.Y.Z.exe` / `.zip` (asset name must carry the version).
-5. **Tag the commit**: `git tag vX.Y.Z` on the release commit; push the tag.
-6. **Publish the GitHub release** `vX.Y.Z` with the installer zip as the asset.
-7. **Delete the previous release** from GitHub (keep only the latest online).
-8. Write the **succinct patch-notes section** (see rule above): 3–8 plain-language bullets for this version.
-9. Update `installer/release-notes.md` — prepend the new version's section (newest first); the same text becomes the GitHub Release body.
+4. **Clean publish (mandatory, non-negotiable):** wipe a fresh empty directory, then
+   `dotnet publish -c Release -r win-x64 --self-contained false -o <empty dir>`. The RID flag is what
+   selects the WORKING build of `System.Threading.AccessControl` (see RULES.md rule 12 — the generic
+   variant silently kills all sensor reading). Never package from an incrementally updated folder.
+   **Gate:** run `<empty dir>\OrionMonitor.exe --dump` — must print real sensor lines (~200, 0 exceptions).
+   Verify `System.Threading.AccessControl.dll` in the publish output is the win variant (MD5 `0fa42eca…`).
+5. **Build the installer** with Inno Setup from that clean publish dir (`/DMyAppSource=<dir>`)
+   → `OrionMonitorSetup-X.Y.Z.exe` / `.zip` (asset name must carry the version).
+   Sanity-check the zip size against the previous release (see RULES.md rule 14).
+6. **Tag the commit**: `git tag vX.Y.Z` on the release commit; push the tag.
+7. **Publish the GitHub release** `vX.Y.Z` with the installer zip as the asset.
+8. **Delete the previous release** from GitHub (keep only the latest online).
+9. Write the **succinct patch-notes section** (see rule above): 3–8 plain-language bullets for this version.
+10. Update `installer/release-notes.md` — prepend the new version's section (newest first); the same text becomes the GitHub Release body.
+11. **Verify the shipped artifact** (RULES.md rule 15): confirm the GitHub release asset exists with the
+    expected name and size — the v1.7.4 incident proved local success ≠ published correctness.
 
 ## PawnIO sensor driver (bundled since the 1.4.x line)
 

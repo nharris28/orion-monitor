@@ -36,9 +36,12 @@ public sealed partial class MainForm
                         System.IO.File.Move(path, path + ".old", true);
                 }
                 catch { }
+                // Log the full exception (type, message, stack) -- a message-only line made
+                // "no cards load" undiagnosable in the field: the stack is what localizes the
+                // throwing frame. The 256 KB rotation cap bounds the extra volume.
                 System.IO.File.AppendAllText(path,
                     DateTime.Now.ToString("HH:mm:ss") + "  " + context
-                    + (ex is null ? "" : "  " + ex.GetType().Name + ": " + ex.Message) + "\n");
+                    + (ex is null ? "" : "  " + ex.ToString()) + "\n");
             }
         }
         catch { } // logging must never affect the app

@@ -1,3 +1,15 @@
+## Orion Monitor 1.7.5
+
+**Fixes & packaging**
+- The 1.7.4 installer package accidentally bundled extra files carried over from the development machine — that is why it was ~191 MB. 1.7.5 is built from a clean, checksum-verified publish: the download is now ~66 MB.
+- The release checklist now checksum-verifies the Windows compatibility library (System.Threading.AccessControl) whose mismatched variant stopped hardware sensor data from loading — a mismatched copy can no longer slip into a package unnoticed.
+- Settings are now saved atomically: a crash or power loss mid-save can no longer corrupt the settings file — the previous good copy always survives.
+- The error log now records full stack traces instead of one-line messages, so field problems can be diagnosed instead of staying mysterious.
+- More internal audit rules were added after two rounds of outside code review, so this class of bug is caught before it ships.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.5.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.4
 
 **Reliability**

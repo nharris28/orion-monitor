@@ -83,8 +83,15 @@ internal static class Settings
         {
             var dir = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(
-                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop, externalGpus = new List<string>(_externalGpus) }, JsonOpts));
+            var json = JsonSerializer.Serialize(
+                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop, externalGpus = new List<string>(_externalGpus) }, JsonOpts);
+            // Atomic write (external review of 1.7.3, fixed in 1.7.5): serialize to a temp
+            // file in the same directory, then replace the live file in one move. If the
+            // process is killed mid-write, the previous good settings survive instead of
+            // being left truncated/corrupt.
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, FilePath, true);
         }
         catch { /* persistence is best-effort */ }
     }

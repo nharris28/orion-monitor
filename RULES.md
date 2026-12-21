@@ -79,3 +79,29 @@ in my own same-day fixes. New standing checks:
     partially effective (see rule 7 — I shipped a timeout that didn't cover the download body).
 11. **Correctness before features.** When an audit confirms a HIGH-severity data or lifecycle defect,
     the next release is a reliability release, not a feature release. Features wait.
+
+## Audit Protocol III — added 2026-12-21 after the "no sensor data" v1.7.4 incident
+The v1.7.4 install broke sensor reading for everyone who installed from GitHub, while the source code
+was correct. The bug lived in the *publish pipeline*, invisible to source audits. New standing checks:
+
+12. **Published artifacts are a separate attack surface from source.** A correct source tree can still
+    produce a broken binary. Root cause of the v1.7.4 incident: NuGet `System.Threading.AccessControl
+    10.0.3` (pulled transitively by LibreHardwareMonitorLib 0.9.6) ships TWO different net8.0 builds —
+    `lib/net8.0` (MD5 `ddfa8a21…`, 33,072 bytes) **breaks** LHM sensor reading in a self-contained
+    layout (`ArgumentNullException('identity')` in `MutexAccessRule..ctor` → all hardware polling dies),
+    while `runtimes/win/lib/net8.0` (MD5 `0fa42eca…`, 41,224 bytes) **works** in every context.
+    Which build ships depends on the publish command. **Deterministic rule: always publish with
+    `-r win-x64` (RID publish always selects the win variant), always into a WIPED/EMPTY directory —
+    never package from an incrementally updated deployed folder.** Verify the packaged DLL's MD5 matches
+    `0fa42eca…` before building the installer.
+13. **Mandatory pre-packaging smoke gate: run the REAL app, not the QA harness.** Before any installer is
+    built, execute `<publish-output>\OrionMonitor.exe --dump` and require real sensor lines (≈200 lines,
+    0 exceptions). RenderShot/QA modes emit fake demo data and must NEVER be used to verify sensor data —
+    they are structurally incapable of catching a dead sensor engine.
+14. **Size anomalies are a first-class signal.** Installer size jumped 135MB→191MB between 1.7.3 and 1.7.4 —
+    that alone flagged a polluted payload (stale runtime files accumulating in the deployed folder, which the
+    .iss packs wholesale via `{#MyAppSource}`). Track expected installer size per release; investigate any
+    unexpected jump/drop before publishing, and treat "it works in the IDE" as irrelevant to shipped bytes.
+15. **Verify what you shipped, not what you wrote.** After every push, confirm the GitHub release asset exists
+    and matches expectations (name, size, provenance). The v1.7.4 tainted asset sat on GitHub while local
+    testing passed — because local testing tested the local folder, not the published artifact.
