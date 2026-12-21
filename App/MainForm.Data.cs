@@ -38,6 +38,14 @@ public sealed partial class MainForm
     private Computer? _computer;
     private volatile bool _busy;
 
+    // Sensor-engine lifecycle (Audit Protocol rule 4, implemented 2026-12-21): _shuttingDown
+    // is set at the top of OnFormClosing so every background path (Start guards, the self-heal
+    // retry, gather callbacks) stops touching hardware instead of racing the close. _pollTask
+    // tracks the in-flight gather so the native handle set is closed only AFTER it completes,
+    // never concurrently with it.
+    private volatile bool _shuttingDown;
+    private Task? _pollTask;
+
     // Render-harness only: when true the live sensor poll is disabled so a deterministic
     // demo snapshot can be captured. Never set in the normal running app.
     private bool _pollSuspended;
@@ -71,7 +79,7 @@ public sealed partial class MainForm
     {
         lock (_startGate)
         {
-        if (!IsDisposed && _computer != null) return; // another opener already succeeded
+        if (IsDisposed || _shuttingDown || _computer != null) return; // guard polarity (Audit Protocol II rule 8): this returns early when the form is dead, shutdown has begun, or the engine is already open. The previous '!IsDisposed && ...' form was the exact inverse and leaked native handles on the dispose path.
         var computer = new Computer
         {
             IsCpuEnabled = true,
@@ -183,10 +191,10 @@ public sealed partial class MainForm
 
     private void OnTick(object? sender, EventArgs e)
     {
-        if (_busy || _computer is null) return;
+        if (_busy || _computer is null || _shuttingDown) return;
         _busy = true;
         var computer = _computer;
-        Task.Run(() =>
+        _pollTask = Task.Run(() =>
         {
             bool ok = true;
             string message = "updated";

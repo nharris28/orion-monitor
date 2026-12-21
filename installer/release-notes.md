@@ -1,3 +1,15 @@
+## Orion Monitor 1.7.4
+
+**Reliability**
+- Fixed a rare exit error: closing the app now always lets any in-flight sensor reading finish before the hardware is released, so quitting mid-poll can no longer throw.
+- Fixed a rare case where the sensor engine could reopen hardware during shutdown and leave it dangling; hardware handles are now only released after all background work has drained.
+- The updater's download limit now covers the whole download, including slow streaming — a stalled connection can no longer hang the update check indefinitely.
+- An update download that times out now says so clearly instead of reporting a plain "cancelled".
+- Internal audit rules were strengthened after an outside review, so this class of bug (state lifecycle, guard checks, timeout coverage) gets caught before it ships.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.4.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.3
 
 **Fixes**

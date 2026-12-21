@@ -99,17 +99,25 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        // Release the refresh timer and the hardware handle set promptly instead of
-        // relying on process exit. This frees WMI / NVML / native sensor handles and
-        // guarantees no tick can fire during or after shutdown.
+        // Sensor-engine lifecycle (Audit Protocol rule 4, implemented 2026-12-21): set the
+        // shutdown flag FIRST so every background path (Start guards, the self-heal retry,
+        // gather callbacks) stops touching hardware, then stop the timers and detach the
+        // engine. The native handle set is closed only AFTER any in-flight gather completes
+        // (drain), never concurrently with it -- closing hardware while a background
+        // h.Update() runs was a shutdown race flagged by external review of 1.7.3.
+        _shuttingDown = true;
         try { _timer.Stop(); } catch { }
         try { _animTimer.Stop(); } catch { }
         // Abort any in-flight update download so it can't outlive the form (fix 4, 2026-12-21).
         try { _updateCts?.Cancel(); } catch { }
         try { _updateCts?.Dispose(); } catch { }
         _updateCts = null;
-        try { _computer?.Close(); } catch { }   // releases WMI / NVML / native sensor handles
-        _computer = null;
+        var computer = System.Threading.Interlocked.Exchange(ref _computer, null);
+        var poll = _pollTask;
+        if (poll is { IsCompleted: false })
+            _ = poll.ContinueWith(_ => { try { computer?.Close(); } catch { } }, TaskScheduler.Default); // drain, then release WMI / NVML / native sensor handles
+        else
+            try { computer?.Close(); } catch { }   // releases WMI / NVML / native sensor handles
         // Remove the tray icons so a stale ghost icon never lingers after exit.
         try { _trayIcon?.Dispose(); } catch { }
         _trayIcon = null;

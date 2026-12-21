@@ -48,7 +48,34 @@ previous visual-only audits. These are standing checks for every bug sweep:
 4. **Shutdown races:** Any background task touching shared hardware/API state must be cancelled and
    drained before resources are closed. Cancellation should be wired at every user-initiated exit
    point (form close, tray exit, new download replacing an old one), not just one.
+   IMPLEMENTED 2026-12-21: sensor engine lifecycle (`_shuttingDown` flag + `_pollTask` drain in
+   `OnFormClosing`) — see MainForm.Data.cs / MainForm.cs.
 5. **No infinite waits:** Never ship `Timeout.Infinite` on a user-initiated network operation
    without a cancellation path. Prefer a generous finite ceiling plus explicit cancellation.
 6. **Honesty extends to docs:** Every outbound network connection the app makes must be disclosed in
    the README privacy section, even when benign (connectivity probe, update check).
+
+## Audit Protocol II — added 2026-12-21 after the v1.7.3 review
+The v1.7.3 audit was high quality; every HIGH/MEDIUM claim I checked was real, including two misses
+in my own same-day fixes. New standing checks:
+7. **Verify a mitigation covers the WHOLE failure window, not its first phase.** `HttpClient.Timeout`
+   silently stops applying once the response headers arrive when using
+   `HttpCompletionOption.ResponseHeadersRead` — the stream-read loop runs uncovered. Any timeout,
+   guard, or retry I add must be traced end-to-end through the actual operation (connect → headers →
+   body → completion) and provably cover every phase. When a finite deadline is needed for a
+   streaming operation, use a linked `CancellationTokenSource` + `CancelAfter` around the whole
+   sequence, and distinguish a timeout from a user cancellation in the catch blocks.
+8. **Guard polarity is a first-class bug class.** A condition like `if (!IsDisposed && x != null)`
+   is the exact inverse of the safe guard `if (IsDisposed || x != null)`. When auditing (or writing)
+   a guard, read it against its stated intent in plain English: "this returns early when ___". If the
+   blank doesn't match the intent, the polarity is wrong. Check BOTH halves of every compound guard.
+9. **Rules without implementation are theater.** Writing a rule in this file does not fix anything;
+   every rule must either be implemented in the same pass or added to the open-work list explicitly.
+   When an audit finding contradicts a standing rule (e.g., rule 4 vs. the unfixed sensor-engine
+   shutdown race), that contradiction IS the finding — resolve it, don't document around it.
+10. **Reconcile external audits line-by-line before agreeing.** Open every cited file/line and verify
+    each claim before accepting the review's verdict (including its "fixed" column). External reviews
+    can be right about real bugs and still misstate intent or miss context; my own fixes can be
+    partially effective (see rule 7 — I shipped a timeout that didn't cover the download body).
+11. **Correctness before features.** When an audit confirms a HIGH-severity data or lifecycle defect,
+    the next release is a reliability release, not a feature release. Features wait.

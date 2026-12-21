@@ -40,12 +40,20 @@ internal static class UpdateChecker
 
     private static readonly HttpClient Http = CreateClient();
 
-    /// <summary>Generous ceiling for the ~65 MB update download. HttpClient.Timeout caps the
-    /// WHOLE request (not per-read), so it must comfortably exceed the slowest realistic
-    /// download (~15 min covers even a ~1 Mbps connection). Deliberately finite rather than
-    /// infinite so a stalled connection eventually fails with the friendly error instead of
-    /// hanging forever. Fixed 2026-12-21 after external review of 1.7.2.</summary>
+    /// <summary>Generous ceiling for the ~65 MB update download. IMPORTANT: with
+    /// HttpCompletionOption.ResponseHeadersRead, HttpClient.Timeout only covers time-to-
+    /// HEADERS -- it stops applying once the body stream starts. The real ceiling for the
+    /// whole download is therefore DownloadCeiling, enforced by the linked CTS inside
+    /// DownloadZipAsync (Audit Protocol II rule 7). This HttpClient.Timeout remains as a
+    /// second, tighter backstop for the connect/header phase only. Fixed 2026-12-21 after
+    /// external review of 1.7.2, then again the same day for the streaming gap.</summary>
     private static readonly HttpClient DownloadHttp = new() { Timeout = TimeSpan.FromMinutes(15) };
+
+    /// <summary>Total time ceiling for the ENTIRE update download (connect -> headers ->
+    /// full body). Enforced via linked CancellationTokenSource + CancelAfter in
+    /// DownloadZipAsync, NOT via HttpClient.Timeout (which does not cover response-body
+    /// streaming when ResponseHeadersRead is used).</summary>
+    private static readonly TimeSpan DownloadCeiling = TimeSpan.FromMinutes(15);
 
     private static HttpClient CreateClient()
     {
@@ -111,30 +119,48 @@ internal static class UpdateChecker
 
     /// <summary>
     /// Streams the release .zip to %TEMP%, reporting 0-100 percent progress. Returns the
-    /// local file path. Throws on any failure or on cancellation (the caller shows the
-    /// friendly message). The token lets app shutdown abort a stalled download.
+    /// local file path. Throws TimeoutException when the total download exceeds
+    /// <see cref="DownloadCeiling"/> and rethrows the caller's cancellation as-is, so the
+    /// caller can distinguish a stalled download from an intentional cancel. The caller's
+    /// token lets app shutdown abort a stalled download.
     /// </summary>
     internal static async Task<string> DownloadZipAsync(string url, IProgress<int> progress, CancellationToken ct)
     {
-        using var resp = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-        long? total = resp.Content.Headers.ContentLength;
-
-        string dest = Path.Combine(Path.GetTempPath(), "OrionMonitor-Update.zip");
-        using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-        using (var dst = File.Create(dest))
+        // Audit Protocol II rule 7: a mitigation must cover the WHOLE failure window. The
+        // linked CTS deadline spans connect -> headers -> full body streaming; without it,
+        // HttpClient.Timeout silently stops covering the operation once the body arrives.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(DownloadCeiling);
+        CancellationToken token = deadline.Token;
+        try
         {
-            var buf = new byte[81_920];
-            long done = 0;
-            int read;
-            while ((read = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+            using var resp = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            long? total = resp.Content.Headers.ContentLength;
+
+            string dest = Path.Combine(Path.GetTempPath(), "OrionMonitor-Update.zip");
+            using (var src = await resp.Content.ReadAsStreamAsync(token).ConfigureAwait(false))
+            using (var dst = File.Create(dest))
             {
-                await dst.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
-                done += read;
-                if (total is > 0) progress.Report((int)Math.Min(100, done * 100 / total.Value));
+                var buf = new byte[81_920];
+                long done = 0;
+                int read;
+                while ((read = await src.ReadAsync(buf, token).ConfigureAwait(false)) > 0)
+                {
+                    await dst.WriteAsync(buf.AsMemory(0, read), token).ConfigureAwait(false);
+                    done += read;
+                    if (total is > 0) progress.Report((int)Math.Min(100, done * 100 / total.Value));
+                }
             }
+            return dest;
         }
-        return dest;
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Only the deadline CTS fired (the caller's token is still alive): this is a
+            // timeout, not an intentional cancel -- surface it as such (Audit Protocol II
+            // rule 7: timeout and cancellation must produce distinct user messages).
+            throw new TimeoutException($"Update download exceeded the {DownloadCeiling.TotalMinutes:0}-minute ceiling.");
+        }
     }
 
     /// <summary>
