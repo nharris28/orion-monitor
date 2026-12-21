@@ -30,7 +30,7 @@ If you see "Windows protected your PC" or "Unknown publisher," that is expected:
 
 ## Privacy
 
-Orion Monitor reads local hardware sensors only. It does not collect, store remotely, or transmit any usage data. Your settings are stored locally at `%LocalAppData%\Orion Monitor\settings.json`.
+Orion Monitor reads local hardware sensors and does not collect, store remotely, or transmit any usage data. Your settings are stored locally at `%LocalAppData%\Orion Monitor\settings.json`. The only outbound network activity is, when a Network card is displayed, a short connectivity probe (a TCP connect attempt to 1.1.1.1:53) used solely to decide whether the card's glow shows "internet reachable"; no identifiers are sent and nothing is recorded. The optional update checker contacts the GitHub Releases API only when you click Check for updates.
 
 ## Build from source
 

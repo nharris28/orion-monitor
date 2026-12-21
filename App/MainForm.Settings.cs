@@ -127,6 +127,9 @@ public sealed partial class MainForm
         }
     }
 
+    // Aborts an in-flight update download (e.g. on app shutdown or a new download attempt).
+    private System.Threading.CancellationTokenSource? _updateCts;
+
     /// <summary>
     /// Downloads the release .zip, extracts the setup exe, and launches it. Progress is
     /// shown on the hint line. Settings are written to disk immediately on every change,
@@ -138,10 +141,12 @@ public sealed partial class MainForm
         try
         {
             _settingsWindow?.SetUpdateHint("Downloading update\u2026");
+            _updateCts?.Cancel();
+            _updateCts = new System.Threading.CancellationTokenSource();
             string zip = await UpdateChecker.DownloadZipAsync(
                 zipUrl,
                 new Progress<int>(p => _settingsWindow?.SetUpdateHint($"Downloading update\u2026 {p}%")),
-                System.Threading.CancellationToken.None);
+                _updateCts.Token);
 
             _settingsWindow?.SetUpdateHint("Extracting installer\u2026");
             await Task.Yield(); // let the hint repaint before the synchronous extract
@@ -151,14 +156,26 @@ public sealed partial class MainForm
             _settingsWindow?.SetUpdateHint("Starting installer \u2014 Orion Monitor will close now.");
             await Task.Delay(400); // brief pause so the message is actually seen
             UpdateChecker.LaunchInstaller(setup);
+            _updateCts?.Dispose();
+            _updateCts = null;
 
             // The installer takes it from here (it closes running instances itself).
             Environment.Exit(0);
+        }
+        catch (OperationCanceledException)
+        {
+            _settingsWindow?.SetUpdateHint("Update cancelled.");
+            _settingsWindow?.SetUpdateBusy(false);
         }
         catch (Exception ex)
         {
             _settingsWindow?.SetUpdateHint($"Update failed: {ex.Message} \u2014 you can still install manually from the GitHub Releases page.");
             _settingsWindow?.SetUpdateBusy(false);
+        }
+        finally
+        {
+            _updateCts?.Dispose();
+            _updateCts = null;
         }
     }
 

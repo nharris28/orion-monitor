@@ -104,6 +104,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         // guarantees no tick can fire during or after shutdown.
         try { _timer.Stop(); } catch { }
         try { _animTimer.Stop(); } catch { }
+        // Abort any in-flight update download so it can't outlive the form (fix 4, 2026-12-21).
+        try { _updateCts?.Cancel(); } catch { }
+        try { _updateCts?.Dispose(); } catch { }
+        _updateCts = null;
         try { _computer?.Close(); } catch { }   // releases WMI / NVML / native sensor handles
         _computer = null;
         // Remove the tray icons so a stale ghost icon never lingers after exit.

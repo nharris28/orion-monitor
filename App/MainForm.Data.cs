@@ -376,6 +376,13 @@ public sealed partial class MainForm
     private Snapshot Gather(Computer computer)
     {
         var s = new Snapshot();
+        // Reset the per-core sample buffers each cycle. The counters are form-owned and
+        // persist between cycles; without this reset every cycle APPENDS to the previous
+        // cycle's samples, so per-core readings decay toward historical maxima and hybrid
+        // P/E classification is corrupted (every key ends up with >=2 samples). Fixed
+        // 2026-12-21 after external review of 1.7.2.
+        _coreCount = 0;
+        _clockCount = 0;
 
         var cpu = computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
         if (cpu != null)

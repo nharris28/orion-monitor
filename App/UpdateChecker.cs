@@ -40,9 +40,12 @@ internal static class UpdateChecker
 
     private static readonly HttpClient Http = CreateClient();
 
-    /// <summary>Separate client for the ~65 MB download: no timeout cap (the API client's
-    /// 10 s timeout would abort large downloads on slower connections).</summary>
-    private static readonly HttpClient DownloadHttp = new() { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    /// <summary>Generous ceiling for the ~65 MB update download. HttpClient.Timeout caps the
+    /// WHOLE request (not per-read), so it must comfortably exceed the slowest realistic
+    /// download (~15 min covers even a ~1 Mbps connection). Deliberately finite rather than
+    /// infinite so a stalled connection eventually fails with the friendly error instead of
+    /// hanging forever. Fixed 2026-12-21 after external review of 1.7.2.</summary>
+    private static readonly HttpClient DownloadHttp = new() { Timeout = TimeSpan.FromMinutes(15) };
 
     private static HttpClient CreateClient()
     {
@@ -108,7 +111,8 @@ internal static class UpdateChecker
 
     /// <summary>
     /// Streams the release .zip to %TEMP%, reporting 0-100 percent progress. Returns the
-    /// local file path. Throws on any failure (the caller shows the friendly message).
+    /// local file path. Throws on any failure or on cancellation (the caller shows the
+    /// friendly message). The token lets app shutdown abort a stalled download.
     /// </summary>
     internal static async Task<string> DownloadZipAsync(string url, IProgress<int> progress, CancellationToken ct)
     {

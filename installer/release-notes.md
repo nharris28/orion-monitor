@@ -1,3 +1,15 @@
+## Orion Monitor 1.7.3
+
+**Fixes**
+- Fixed a data bug that slowly distorted CPU per-core readings during long sessions: per-core load and clock values blended with readings from earlier polling cycles, making hybrid P-core/E-core numbers drift toward old peaks. Each refresh now starts from a clean slate, so the Core card reports true live numbers.
+- Network link speed now reads reliably instead of relying on a broken low-level Windows call that could return wrong data; speeds show correctly on modern high-speed adapters.
+- A failed network adapter scan no longer wipes the network card's current selection, graph, or history — your view stays put.
+- The built-in updater can no longer hang forever on a stalled download: it now has a generous time limit, shows clear progress, and stops cleanly when the app closes.
+- The README's privacy section now fully discloses the two small outbound connections the app can make (the network card's connectivity probe and the manual update check).
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.3.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.2
 
 **Changes**

@@ -1,6 +1,5 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Drawing;
 using System.Windows.Forms;
@@ -411,6 +410,7 @@ internal sealed class NetworkCard : CardPanel
         NetworkInterface? best = null;
         bool bestHasGateway = false;
         long bestBytes = -1;
+        bool enumFailed = false;
         var liveIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
@@ -434,7 +434,18 @@ internal sealed class NetworkCard : CardPanel
                 }
             }
         }
-        catch { /* enumeration failure leaves the previous selection in place */ }
+        catch { enumFailed = true; }
+
+        if (enumFailed)
+        {
+            // Enumeration itself threw: leave the previous selection, byte-counter
+            // history and graph untouched (the old comment claimed this but execution
+            // fell through and cleared everything). Only the glow probe still runs.
+            // A successful scan that finds NO adapters is a different state and is
+            // handled by the normal compare/cleanup path below.
+            UpdateGlow();
+            return;
+        }
 
         // Compare adapters by Id, NOT by object reference: .NET builds brand-new
         // NetworkInterface objects on every GetAllNetworkInterfaces() call, so a
@@ -592,8 +603,12 @@ internal sealed class NetworkCard : CardPanel
     private long LinkSpeed(NetworkInterface ni)
     {
         if (_speedCache.TryGetValue(ni.Id, out long cached)) return cached;
-        long sp = QueryLinkSpeed(ni);
-        if (sp <= 0) sp = ni.Speed > 0 ? ni.Speed : 0;
+        // NetworkInterface.Speed is the managed source of truth for negotiated link speed.
+        // A hand-rolled iphlpapi GetIfEntry lookup was removed 2026-12-21: its marshalled
+        // MIB_IF_ROW did not match the native Unicode layout (and dwIndex was never
+        // initialized), so it could never succeed -- the managed value below already
+        // masked it, making the interop dead weight with a latent memory-safety risk.
+        long sp = ni.Speed > 0 ? ni.Speed : 0;
         // Adapter churn (VPN add/remove, USB NIC replug) can add entries without bound;
         // a runaway dictionary is a slow memory leak. Cap it -- the cache is purely an
         // optimization, so clearing it just costs one re-probe on next use.
@@ -618,69 +633,6 @@ internal sealed class NetworkCard : CardPanel
         }
         catch (Exception ex) { sb.AppendLine("  (network enumeration failed: " + ex.Message + ")"); }
         return sb.ToString().TrimEnd();
-    }
-
-    // ---- link speed via iphlpapi (GetIfEntry) ----
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
-    private struct MibIfRow
-    {
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 257)] public string wszName;
-        public uint dwIndex;
-        public uint dwType;
-        public uint dwMtu;
-        public uint dwSpeed;
-        public uint dwPhysAddrLen;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 9)] public byte[] bPhysAddr;
-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 129)] public byte[] bDescr;
-        public uint dwLength;
-        public uint dwAdminStatus;
-        public uint dwOperStatus;
-        public uint dwLastChange;
-        public uint dwInOctets;
-        public uint dwInUcastPkts;
-        public uint dwInNUcastPkts;
-        public uint dwInDiscards;
-        public uint dwInErrors;
-        public uint dwInUnknownProtos;
-        public uint dwOutOctets;
-        public uint dwOutUcastPkts;
-        public uint dwOutNUcastPkts;
-        public uint dwOutDiscards;
-        public uint dwOutErrors;
-        public uint dwOutQLen;
-        public uint dwDescrLen;
-    }
-
-    [DllImport("iphlpapi.dll", SetLastError = true)]
-    private static extern int GetIfEntry(ref MibIfRow pIfRow);
-
-    /// <summary>Reads the negotiated link speed (bits per second) for the given adapter via
-    /// the IP Helper API. Matched by MIB_IF_ROW.wszName containing the .NET adapter Id GUID;
-    /// falls back to matching wszName against the adapter description.</summary>
-    private static long QueryLinkSpeed(NetworkInterface ni)
-    {
-        try
-        {
-            for (uint i = 1; i <= 64; i++)
-            {
-                var row = new MibIfRow { wszName = "", bPhysAddr = new byte[9], bDescr = new byte[129] };
-                if (GetIfEntry(ref row) != 0) continue;
-                if (row.dwIndex != i) continue;
-                string name = row.wszName ?? "";
-                int nul = name.IndexOf('\0');
-                if (nul >= 0) name = name.Substring(0, nul);
-                bool byName = !string.IsNullOrEmpty(ni.Id) && name.Contains(ni.Id, StringComparison.OrdinalIgnoreCase);
-                if (!byName && !string.IsNullOrEmpty(ni.Description))
-                {
-                    string descr = row.bDescr != null ? Encoding.ASCII.GetString(row.bDescr).TrimEnd('\0') : "";
-                    byName = descr.Length > 0 && descr.Equals(ni.Description, StringComparison.OrdinalIgnoreCase);
-                }
-                if (byName && row.dwSpeed > 0) return row.dwSpeed;
-            }
-        }
-        catch { /* fall through to the NetworkInterface.Speed fallback */ }
-        return -1;
     }
 
     /// <summary>_tip is a non-control component, so Panel.Dispose (called by the card X
