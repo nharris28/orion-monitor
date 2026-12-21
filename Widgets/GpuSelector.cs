@@ -11,6 +11,8 @@ namespace HwMonitor;
 internal sealed class GpuSelector : CardPanel
 {
     private TitleDropdown _picker = null!;
+    private SegButton _extBtn = null!;
+    private bool _demo; // demo/render path has no real GPU list, but the eGPU toggle must still render for visual QA
     private Glyph _glyph = null!;
     private Label _bigTemp = null!;
     private Label _hot = null!;
@@ -51,6 +53,14 @@ internal sealed class GpuSelector : CardPanel
 
         _glyph = new Glyph { Kind = GlyphKind.Gpu, Size = new Size(UiLayout.GpuGlyphW, UiLayout.GlyphSize), BackColor = Theme.Card, Location = new Point(100, UiLayout.GlyphTop) };
         Controls.Add(_glyph);
+
+        // eGPU marking: toggles the SELECTED GPU between "powered from this machine's
+        // PSU" and "external PSU (eGPU dock)". Externally-marked GPUs get their own
+        // band on the Power card, floating above the gap — a separate power domain.
+        // The setting is keyed by the GPU's real name and persists across restarts.
+        _extBtn = new SegButton("EXT PSU", ToggleExternal) { Surface = Theme.Card, Visible = false };
+        Controls.Add(_extBtn);
+        HelpTips.Register(_extBtn, "Mark the selected GPU as powered by an external PSU (eGPU) — its draw is tracked separately and excluded from the estimated internal total");
 
         _bar = new LoadBar { Height = UiLayout.BarHeight, Width = Width - 32, Location = new Point(UiLayout.Padding + 2, Height - UiLayout.BarBottom) };
         Controls.Add(_bar);
@@ -95,7 +105,21 @@ internal sealed class GpuSelector : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        _picker.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s), Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - CardScale.L(40, s)), UiLayout.TitleBandH(s, f.Title));
+        // The eGPU toggle shares the title row with the picker: it only exists while a
+        // GPU is selected, and the picker shrinks to make room for it (never overlaps).
+        bool showExt = _demo || (_gpus.Count > 0 && _picker.SelectedIndex >= 0 && _picker.SelectedIndex < _gpus.Count);
+        _extBtn.Visible = showExt;
+        int btnW = showExt ? CardScale.L(64, s) : 0;
+        _extBtn.TextScale = 8f * s / 9.5f; // match the title font's point size exactly
+        int titleY = CardScale.L(UiLayout.TitleTop, s);
+        int titleH = UiLayout.TitleBandH(s, f.Title);
+        _picker.Bounds = new Rectangle(pad, titleY, Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - btnW - CardScale.L(40, s)), titleH);
+        if (showExt)
+        {
+            int extGlyphW = CardScale.L(UiLayout.GpuGlyphW, s);
+            int btnH = Math.Max(16, CardScale.L(20, s));
+            _extBtn.Bounds = new Rectangle(w - extGlyphW - pad - btnW - CardScale.L(8, s), titleY + (titleH - btnH) / 2, btnW, btnH);
+        }
 
         // The GPU icon is wide (PCB + fan), so give it the same wide box the SSD uses rather
         // than a square — otherwise the wide art is width-clamped and its corner clips.
@@ -150,13 +174,19 @@ internal sealed class GpuSelector : CardPanel
             string real = _gpus[i].Name;
             string? renamed = Settings.Get("gpu::" + real);
             string label = string.IsNullOrWhiteSpace(renamed) ? MainForm.CleanChipName(real) : renamed;
-            list.Add(temp > 0 ? $"{label}   ·   {MainForm.TempStr(temp)}" : label);
+            string item = temp > 0 ? $"{label}   ·   {MainForm.TempStr(temp)}" : label;
+            // Mark externally-powered GPUs right in the picker list, so the marking is
+            // visible even when a DIFFERENT GPU is selected.
+            if (Settings.IsExternalGpu(real)) item += "   ·   ext PSU";
+            list.Add(item);
         }
         return list;
     }
 
     internal void DemoPopulate()
     {
+        _demo = true;
+        _extBtn.SetSelected(false);
         _gpus.Clear();
         _picker.SetItems(new List<string> { "NVIDIA GeForce RTX 4080 SUPER   ·   " + MainForm.TempStr(32) }, 0);
         _bigTemp.Text = MainForm.TempStr(32);
@@ -166,6 +196,34 @@ internal sealed class GpuSelector : CardPanel
         _amps.Text = line2;
         _bar.Value = MainForm.TempBarValue(32, 100);
         Relayout();
+    }
+
+    /// <summary>Toggles the selected GPU's external-PSU marking. The Power card picks
+    /// the change up on its next tick (band signature change → reconfigure); the picker
+    /// list and the button state refresh immediately.</summary>
+    private void ToggleExternal()
+    {
+        string? real = SelectedRealName;
+        if (real == null) return;
+        Settings.SetExternalGpu(real, !Settings.IsExternalGpu(real));
+        _extBtn.SetSelected(Settings.IsExternalGpu(real));
+        _picker.SetItems(BuildItems(), _picker.SelectedIndex);
+    }
+
+    /// <summary>Board power draw (W) for one GPU: the max of any Total/Board/GPU-named
+    /// power sensor. Single source of truth — this GPU card's V/W line and the Power
+    /// card's bands both read through here, so they can never disagree.</summary>
+    internal static double GpuPowerWatts(IHardware g)
+    {
+        double watts = 0;
+        foreach (var sensor in g.Sensors)
+            if (sensor.SensorType == SensorType.Power)
+            {
+                string n = sensor.Name ?? "";
+                if (n.Contains("Total") || n.Contains("Board") || n.Contains("GPU"))
+                    watts = Math.Max(watts, sensor.Value ?? 0f);
+            }
+        return watts;
     }
 
     private void OnPicked(int index)
@@ -199,6 +257,7 @@ internal sealed class GpuSelector : CardPanel
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _gpus.Count)
         {
+            _extBtn.Visible = false;
             LastMainTemp = 0;
             _bigTemp.Text = "–";
             _hot.Text = "select a gpu";
@@ -211,7 +270,10 @@ internal sealed class GpuSelector : CardPanel
         }
 
         var g = _gpus[_picker.SelectedIndex];
-        double temp = 0, hot = 0, volt = 0, watts = 0, load = 0;
+        _extBtn.Visible = true;
+        _extBtn.SetSelected(Settings.IsExternalGpu(g.Name));
+        double temp = 0, hot = 0, volt = 0, load = 0;
+        double watts = GpuPowerWatts(g);
         foreach (var sensor in g.Sensors)
         {
             float v = sensor.Value ?? 0f;
@@ -221,9 +283,6 @@ internal sealed class GpuSelector : CardPanel
                 case SensorType.Temperature:
                     if (n.Contains("Hot Spot") || n.Contains("Hotspot") || n.Contains("Junction")) hot = v;
                     else if (v > 0) temp = Math.Max(temp, v);
-                    break;
-                case SensorType.Power:
-                    if (n.Contains("Total") || n.Contains("Board") || n.Contains("GPU")) watts = Math.Max(watts, v);
                     break;
                 case SensorType.Load:
                     if (n.Contains("Core") || n.Contains("Graphics")) load = Math.Max(load, v);

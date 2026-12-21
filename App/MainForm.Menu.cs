@@ -47,6 +47,7 @@ public sealed partial class MainForm
         "cpucore" => CreateSelectorCard(new CpuCoreCard(), "cpucore"),
         "ram" => CreateBasicCard("ram", GlyphKind.Ram),
         "gpu" => CreateSelectorCard(new GpuSelector(), "gpu"),
+        "power" => CreateSelectorCard(new PowerCard(), "power"),
         "storage" => CreateSelectorCard(new DriveSelector(), "storage"),
         "health" => CreateSelectorCard(new HealthCard(), "health"),
         "net" => CreateSelectorCard(new NetworkCard(), "net"),
@@ -98,6 +99,11 @@ public sealed partial class MainForm
                 break;
             case NetworkCard:
                 break; // no bar or ring — the network card paints its own glyph, metrics, and graph
+            case PowerCard pw:
+                entry.Title = pw.TitleLabel;
+                pw.TitleLabel.MouseClick += (s, e) => { if (e.Button == MouseButtons.Right) RenameCardTitle(pw.TitleLabel, "power", pw.TitleLabel.Text, n => pw.TitleLabel.Text = n); };
+                if (_computer != null) pw.Populate(_computer.Hardware);
+                break;
         }
         return entry;
     }
@@ -196,7 +202,7 @@ public sealed partial class MainForm
     private static readonly (string Heading, (string Id, string Label)[] Items)[] CardGroups =
     {
         ("CPU",        new[] { ("cpu", "CPU Temp"), ("cpucore", "CPU Cores") }),
-        ("GPU",        new[] { ("gpu", "GPU Temp") }),
+        ("GPU",        new[] { ("gpu", "GPU Temp"), ("power", "Power Draw") }),
         ("MEMORY",     new[] { ("ram", "RAM Temp") }),
         ("STORAGE",    new[] { ("storage", "Storage Temp"), ("health", "Drive Health") }),
         ("NETWORK",    new[] { ("net", "Network") }),

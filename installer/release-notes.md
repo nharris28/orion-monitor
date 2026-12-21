@@ -1,3 +1,17 @@
+## Orion Monitor 1.7.0
+
+**New**
+- New Power card (add it from the card picker, under the GPU group): a stacked area chart of live power draw in watts — CPU package power and each internal GPU's board power, both real sensor measurements.
+- The big number on the Power card is the estimated total system draw, and it says so with an "≈" prefix: true wall draw can't be measured in software, so it's measured CPU + GPU plus a fixed ~60 W allowance for everything else (board, RAM, drives, fans, PSU losses).
+- A legend strip along the bottom names every colored band with a matching dot, so you can always tell which band is which.
+- eGPU support: mark a GPU as external-PSU on the GPU card, and its draw gets its own band floating above a gap, excluded from the system total — it runs on a different power domain (its own PSU). Marked GPUs are tagged "ext PSU" in the GPU picker list too.
+
+**Fixes**
+- Fixed the last RAM slot block (e.g. B2) showing a clipped right edge at certain window widths.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.0.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.6.0
 
 **New**

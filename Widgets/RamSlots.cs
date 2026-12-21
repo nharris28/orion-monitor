@@ -125,8 +125,16 @@ internal sealed class RamSlots : Control
         // stacked zones — capacity text (filled only), the socket block, and
         // the channel name. The block group is vertically centred in the
         // control so it reads as one row at any card size / DPI.
-        int gap = Math.Max(6, Width / (n * 8));
-        int cellW = (Width - gap * (n - 1)) / n;
+        // Reserve 1px on each side before laying out cells: the 1px pen stroke
+        // is centred on the path, so a cell edge flush against the control
+        // boundary loses its outer half to clipping — the last cell's right
+        // edge lands exactly on Width whenever (Width - gap*(n-1)) divides
+        // evenly by n, which is why the clip only appeared at certain sizes.
+        // Every other outlined widget in the app (WindowInput, SegButton,
+        // IconButtons, LockButton) insets its path by 1px for the same reason.
+        int inner = Math.Max(0, Width - 2);
+        int gap = Math.Max(6, inner / (n * 8));
+        int cellW = (inner - gap * (n - 1)) / n;
         int textH = font.Height;
         int textGap = Math.Max(2, textH / 4);
         // The block zone takes the space left over after the two text rows, but
@@ -145,7 +153,7 @@ internal sealed class RamSlots : Control
 
         for (int i = 0; i < n; i++)
         {
-            int x = i * (cellW + gap);
+            int x = 1 + i * (cellW + gap);
             var cell = new Rectangle(x, blockTop, cellW, blockH);
             var d = _model[i];
 

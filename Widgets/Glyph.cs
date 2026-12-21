@@ -5,7 +5,7 @@ using System.Windows.Forms;
 namespace HwMonitor;
 
 /// <summary>Which line-drawing icon a <see cref="Glyph"/> should draw.</summary>
-internal enum GlyphKind { Cpu, Gpu, Ram, Drive }
+internal enum GlyphKind { Cpu, Gpu, Ram, Drive, Bolt }
 
 /// <summary>
 /// Minimalist line-drawing icons for the cards. Drawn in a fixed 26x26 design
@@ -27,7 +27,7 @@ internal sealed class Glyph : Control
         GlyphKind.Ram   => (UiLayout.RamGlyphW, UiLayout.GlyphSize),
         GlyphKind.Drive => (UiLayout.DriveGlyphW, UiLayout.GlyphSize),
         GlyphKind.Gpu   => (UiLayout.GpuGlyphW, UiLayout.GlyphSize),
-        _               => (UiLayout.GlyphSize, UiLayout.GlyphSize),
+        _               => (UiLayout.GlyphSize, UiLayout.GlyphSize), // Cpu and Bolt share the square box
     };
 
     public Glyph()
@@ -67,6 +67,24 @@ internal sealed class Glyph : Control
         var pen = Gfx.CapPen(Theme.GlyphInk, 1.3f);
         if (Kind == GlyphKind.Cpu)
             DrawCpu(g, pen);
+        else if (Kind == GlyphKind.Bolt)
+            DrawBolt(g, pen);
+    }
+
+    /// <summary>Lightning-bolt line art for the Power card, in the shared 26×26 design
+    /// space (same stroke style as the CPU glyph). Six-point outline polygon.</summary>
+    internal static void DrawBolt(Graphics g, Pen pen)
+    {
+        PointF[] pts =
+        {
+            new(15.0f,  1.5f),  // top point
+            new( 5.5f, 15.0f),  // down-left to the waist
+            new(11.0f, 15.0f),  // waist notch in
+            new( 9.5f, 24.5f),  // bottom point
+            new(20.0f, 10.5f),  // up-right to the upper waist
+            new(14.0f, 10.5f),  // upper waist notch in
+        };
+        g.DrawPolygon(pen, pts);
     }
 
     internal static void DrawCpu(Graphics g, Pen pen)

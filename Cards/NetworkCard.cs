@@ -264,8 +264,9 @@ internal sealed class NetworkCard : CardPanel
     }
 
     /// <summary>Shortens <paramref name="text"/> with a trailing ellipsis until it fits
-    /// <paramref name="maxWidth"/> pixels in <paramref name="font"/>.</summary>
-    private static string EllipsizeToWidth(string text, Font font, int maxWidth)
+    /// <paramref name="maxWidth"/> pixels in <paramref name="font"/>. Internal so the
+    /// Power card's legend strip can reuse the exact same ellipsis behaviour.</summary>
+    internal static string EllipsizeToWidth(string text, Font font, int maxWidth)
     {
         if (maxWidth <= 0) return "";
         if (TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding).Width <= maxWidth) return text;

@@ -104,6 +104,7 @@ public sealed partial class MainForm
                 SetFooter();
                 foreach (var d in FindCardPanels<DriveSelector>("storage")) d.Populate(computer.Hardware);
                 foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.Populate(computer.Hardware);
+                foreach (var pw in FindCardPanels<PowerCard>("power")) pw.Populate(computer.Hardware);
                 OnTick(this, EventArgs.Empty);
                 if (!_pollSuspended) _timer.Start();
             });
@@ -130,6 +131,8 @@ public sealed partial class MainForm
         }
         foreach (var re in FindCards("ram"))
             if (re.Title != null) re.Title.Text = Settings.Get("ram") is { Length: > 0 } ramR ? ramR : ram;
+        foreach (var pw in FindCardPanels<PowerCard>("power"))
+            if (Settings.Get("power") is { Length: > 0 } pwR) pw.TitleLabel.Text = pwR;
         int ssds = hw.Count(h => h.HardwareType == HardwareType.Storage);
         _footerLeft.Text = $"cpu {cpu}   ·   gpu {gpu}   ·   {ssds} drive{(ssds == 1 ? "" : "s")}".ToLowerInvariant();
     }
@@ -630,6 +633,7 @@ public sealed partial class MainForm
         // so refresh them here on every tick to keep the big readouts, detail lines, and
         // list labels current.
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
+        foreach (var pw in FindCardPanels<PowerCard>("power")) pw.Update(s);
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
         foreach (var hc in FindCardPanels<HealthCard>("health")) hc.RefreshHealth();
         foreach (var n in FindCardPanels<NetworkCard>("net")) n.RefreshNet();
@@ -700,6 +704,7 @@ public sealed partial class MainForm
         foreach (var n in FindCardPanels<NetworkCard>("net")) n.DemoPopulate();
         foreach (var ce in FindCards("cpu")) if (ce.Title != null) ce.Title.Text = "Intel Core i7-14700K";
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.DemoPopulate();
+        foreach (var pw in FindCardPanels<PowerCard>("power")) pw.DemoPopulate();
         foreach (var re in FindCards("ram")) if (re.Title != null) re.Title.Text = "Samsung DDR5 \u00b7 32 GB";
         SetStatus("preview", true);
     }

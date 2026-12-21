@@ -320,7 +320,7 @@ internal sealed class IoGraph : Control
     /// cubic Bézier segments) to an open path. Control points are clamped vertically so a
     /// spike's curve can never overshoot outside the plot band (above the top or below the
     /// baseline). Cheap: one Bézier per sample, and there are at most 300 samples.</summary>
-    private static void AddSmoothSegments(GraphicsPath path, PointF[] pts, float top, float bottom)
+    internal static void AddSmoothSegments(GraphicsPath path, PointF[] pts, float top, float bottom)
     {
         int n = pts.Length;
         if (n == 2)

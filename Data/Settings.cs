@@ -27,6 +27,7 @@ internal static class Settings
         public int trayCpuMode = 0; // CPU tray icon display: 0 = glyph, 1 = temperature text, 2 = both
         public int trayGpuMode = 0; // GPU tray icon display: 0 = glyph, 1 = temperature text, 2 = both
         public bool alwaysOnTop = false; // the main window stays above every other window
+        public List<string> externalGpus = new(); // real names of GPUs on an external PSU (eGPU): excluded from the Power card's estimated internal total
     }
 
     private static readonly string FilePath = Path.Combine(
@@ -61,6 +62,7 @@ internal static class Settings
                 _trayModes[0] = doc.trayCpuMode is >= 0 and <= 2 ? doc.trayCpuMode : 0;
                 _trayModes[1] = doc.trayGpuMode is >= 0 and <= 2 ? doc.trayGpuMode : 1; // GPU defaults to temp text: the 16px GPU glyph reads poorly (shelved per user request)
                 _alwaysOnTop = doc.alwaysOnTop; // absent in older files -> false (off by default)
+                if (doc.externalGpus != null) _externalGpus = doc.externalGpus.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct(StringComparer.Ordinal).ToList();
             }
         }
         catch { /* corrupt or missing settings should never block startup */ }
@@ -82,7 +84,7 @@ internal static class Settings
             var dir = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(
-                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop }, JsonOpts));
+                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop, externalGpus = new List<string>(_externalGpus) }, JsonOpts));
         }
         catch { /* persistence is best-effort */ }
     }
@@ -95,6 +97,27 @@ internal static class Settings
     private static bool _netIpHidden;
     private static bool _alwaysOnTop;
     private static string _tempUnit = "C";
+    // GPUs the user has marked as being on an external PSU (eGPU enclosures have their own
+    // power supply, so their draw is NOT part of this machine's internal wall draw). Keyed by
+    // the GPU's real hardware name, consistent with the "gpu::" + real convention used elsewhere.
+    private static List<string> _externalGpus = new();
+
+    /// <summary>True when the user has marked this GPU as running on an external PSU.</summary>
+    internal static bool IsExternalGpu(string? realName) =>
+        !string.IsNullOrEmpty(realName) && _externalGpus.Contains(realName, StringComparer.Ordinal);
+
+    /// <summary>Marks (or unmarks) a GPU as external-PSU. Always writes: the toggle is a
+    /// deliberate user action, and the list stays small.</summary>
+    internal static void SetExternalGpu(string? realName, bool external)
+    {
+        if (string.IsNullOrWhiteSpace(realName)) return;
+        realName = realName.Trim();
+        bool was = _externalGpus.Contains(realName, StringComparer.Ordinal);
+        if (external && !was) _externalGpus.Add(realName);
+        else if (!external && was) _externalGpus.RemoveAll(n => string.Equals(n, realName, StringComparison.Ordinal));
+        else return; // unchanged: skip the write
+        Save();
+    }
     // Tray icon display modes, index 0 = CPU, 1 = GPU: 0 = glyph, 1 = temperature text, 2 = both.
     private static readonly int[] _trayModes = new int[2];
 
@@ -148,7 +171,7 @@ internal static class Settings
     /// several cards of the same type, e.g. two storage cards pointing at different drives.</summary>
     private static bool IsValidCardOrder(IEnumerable<string> order)
     {
-        var expected = new HashSet<string>(DefaultCardOrder) { "health", "net", "cpucore" }; // "health"/"net"/"cpucore" are add-on card types: valid if present, never in the default arrangement
+        var expected = new HashSet<string>(DefaultCardOrder) { "health", "net", "cpucore", "power" }; // add-on card types: valid if present, never in the default arrangement
         var count = 0;
         foreach (var id in order)
         {
@@ -177,6 +200,7 @@ internal static class Settings
         _tempUnit = "C";
         _trayModes[0] = 0;
         _trayModes[1] = 1; // GPU defaults to temp text while its glyph tray icon is shelved
+        _externalGpus.Clear();
         Save();
         // "Run at startup" lives in the Windows registry, not in settings.json --
         // a reset must remove that entry too so the app stops launching at logon.
