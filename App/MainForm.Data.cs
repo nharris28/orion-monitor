@@ -60,8 +60,18 @@ public sealed partial class MainForm
 
     // ---------------- sensor engine ----------------
 
+    // Serializes sensor-engine (re)opens. Start() is only ever invoked from
+    // thread-pool threads (OnShown's Task.Run, the self-heal retry, and
+    // HandleGatherFailure), so locking here can never deadlock against the
+    // UI-thread Invoke inside it. Without the gate, two concurrent openers
+    // could both assign _computer, orphaning one Computer's native handles.
+    private readonly object _startGate = new();
+
     private void Start()
     {
+        lock (_startGate)
+        {
+        if (!IsDisposed && _computer != null) return; // another opener already succeeded
         var computer = new Computer
         {
             IsCpuEnabled = true,
@@ -110,6 +120,7 @@ public sealed partial class MainForm
             });
         }
         catch { /* form is closing */ }
+        } // _startGate
     }
 
     private void SetFooter()

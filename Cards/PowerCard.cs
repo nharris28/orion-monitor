@@ -59,6 +59,7 @@ internal sealed class PowerCard : CardPanel
     private int _dotGap = 5;
     private readonly List<IHardware> _gpus = new();
     private string _sig = "\u0000"; // band-structure signature; a change reconfigures the stack
+    private int _stripLines = 1; // the strip's current line count — a change (eGPU toggle) re-anchors the footer
     private bool _demo;
 
     /// <summary>The title label — MainForm renames it in place (right-click rename,
@@ -126,6 +127,21 @@ internal sealed class PowerCard : CardPanel
         int lineH = Math.Max(1, TextRenderer.MeasureText("0", f.Sub, Size.Empty, TextFormatFlags.NoPadding).Height);
         _dotG = Math.Max(1, lineH / 2);
         _dotGap = CardScale.L(5, s);
+        AnchorFooter();
+    }
+
+    /// <summary>Anchors the card's bottom section — hero-number fit, chart bounds, and
+    /// the legend strip — against the card's bottom edge. Single source of truth for that
+    /// geometry: called from Relayout on resize AND from Update whenever the strip's line
+    /// count changes (the eGPU toggle adds/removes the "ext gpu" strip line). An AutoSize
+    /// label grows DOWNWARD from its top-left corner, so without this re-anchor a line-count
+    /// change would leave a dead band at the card's bottom edge until the next resize.</summary>
+    private void AnchorFooter()
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        float s = CardScale.Factor(w, h);
+        int pad = CardScale.L(UiLayout.Padding, s);
         int stripTop = h - pad - Math.Max(1, _strip.PreferredHeight);
 
         // Big estimate number sits between the title band and the chart, shrinking to
@@ -277,6 +293,16 @@ internal sealed class PowerCard : CardPanel
         {
             _strip.Text = NetworkCard.EllipsizeToWidth(_strip.Text, _strip.Font, avail);
         }
+        // The eGPU toggle adds/removes the strip's second line. An AutoSize label grows
+        // DOWNWARD from its top-left corner, so a line-count change must re-anchor the
+        // footer immediately — otherwise a dead band lingers at the card's bottom edge
+        // until the next window resize. This is the "bounce back" the toggle needs.
+        int lineCount = _stripRow1.Count > 0 ? 2 : 1;
+        if (lineCount != _stripLines)
+        {
+            _stripLines = lineCount;
+            AnchorFooter();
+        }
         AlignStripDots();
     }
 
@@ -295,7 +321,7 @@ internal sealed class PowerCard : CardPanel
         colors[i++] = StripColours[0]; // cpu — cool cyan (same hue language as the storage graph)
         for (int k = 0; k < internalCount; k++) colors[i++] = StripColours[1]; // internal GPUs — warm amber
         colors[i++] = StripColours[2]; // rest allowance — neutral grey (it IS an estimate, not a measurement)
-        for (int k = 0; k < externalCount; k++) colors[i++] = StripColours[3]; // external GPUs — violet
+        for (int k = 0; k < externalCount; k++) { mask[i] = true; colors[i++] = StripColours[3]; } // external GPUs — violet, flagged external so PowerStack floats them above the gap
         _stack.Configure(bandCount, mask, colors);
     }
 

@@ -359,7 +359,7 @@ internal sealed class DriveSelector : CardPanel
         try
         {
             double total = 0, used = 0;
-            foreach (var di in System.IO.DriveInfo.GetDrives())
+            foreach (var di in GetFixedDrives())
             {
                 if (!di.IsReady || di.DriveType != System.IO.DriveType.Fixed || di.TotalSize == 0) continue;
                 total += di.TotalSize;
@@ -369,6 +369,41 @@ internal sealed class DriveSelector : CardPanel
         }
         catch { }
         return 0;
+    }
+
+    // Enumerating every drive (DriveInfo.GetDrives) touches all volumes -- including
+    // disconnected and removable ones -- and ran once per tick on systems where the
+    // SMART path is unavailable. The fixed-drive letter list is cached for a few
+    // seconds; DriveInfo objects themselves are rebuilt per call so property reads
+    // stay live. Both GetDrives() consumers below share this one source.
+    private static string[] _fixedDriveLetters = Array.Empty<string>();
+    private static DateTime _fixedDriveLettersAt = DateTime.MinValue;
+
+    private static System.IO.DriveInfo[] GetFixedDrives()
+    {
+        if (_fixedDriveLetters.Length == 0 || (DateTime.UtcNow - _fixedDriveLettersAt).TotalSeconds >= 5)
+        {
+            try
+            {
+                _fixedDriveLetters = System.IO.DriveInfo.GetDrives()
+                    .Where(d => d.IsReady && d.DriveType == System.IO.DriveType.Fixed)
+                    .Select(d => d.Name)
+                    .ToArray();
+            }
+            catch { _fixedDriveLetters = Array.Empty<string>(); }
+            _fixedDriveLettersAt = DateTime.UtcNow;
+        }
+        var result = new List<System.IO.DriveInfo>(_fixedDriveLetters.Length);
+        foreach (var letter in _fixedDriveLetters)
+        {
+            try
+            {
+                var di = new System.IO.DriveInfo(letter);
+                if (di.IsReady && di.DriveType == System.IO.DriveType.Fixed) result.Add(di);
+            }
+            catch { /* drive vanished between refreshes; dropped until the next refresh */ }
+        }
+        return result.ToArray();
     }
 
     /// <summary>
@@ -384,7 +419,7 @@ internal sealed class DriveSelector : CardPanel
 
         DriveInfo? best = null;
         double bestDiff = double.MaxValue;
-        foreach (var di in System.IO.DriveInfo.GetDrives())
+        foreach (var di in GetFixedDrives())
         {
             if (!di.IsReady || di.DriveType != System.IO.DriveType.Fixed || di.TotalSize <= 0) continue;
             double diGb = di.TotalSize / 1e9;

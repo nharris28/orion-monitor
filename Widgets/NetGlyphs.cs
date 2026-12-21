@@ -69,6 +69,12 @@ internal sealed class NetGlyphs : Control
     // reduced alpha; baking that into cached bitmaps keeps the paint path to plain
     // DrawImage calls. (.NET's System.Drawing.Common has no DrawImage overload taking
     // an ImageAttributes, so colour-matrix alpha scaling at paint time isn't an option.)
+    // Cap-and-clear guards on both caches, same policy as Gfx.cs: the glow key includes the
+    // glyph's exact on-screen pixel size, so every window-resize step that changes the glyph
+    // size would otherwise cache one more blurred halo bitmap forever (slow memory + GDI
+    // growth over a long session). Overflow simply drops the cache; the GC reclaims handles.
+    private const int CacheLimit = 64;
+
     private static readonly Dictionary<(Bitmap, Color, int), Bitmap> _tinted = new();
     // Cache key: (resource name, pixel width, pixel height, halo tint). The glow halo is a
     // REAL blur of the shape mask (see GetGlow) — hard-edged scaled copies of the crisp line
@@ -131,7 +137,11 @@ internal sealed class NetGlyphs : Control
             mask.UnlockBits(srcBd);
             outBmp.UnlockBits(dstBd);
         }
-        lock (_tinted) _tinted[key] = outBmp;
+        lock (_tinted)
+        {
+            if (_tinted.Count >= CacheLimit) _tinted.Clear();
+            _tinted[key] = outBmp;
+        }
         return outBmp;
     }
 
@@ -193,7 +203,11 @@ internal sealed class NetGlyphs : Control
         {
             small.UnlockBits(bd);
         }
-        lock (_glows) _glows[key] = small;
+        lock (_glows)
+        {
+            if (_glows.Count >= CacheLimit) _glows.Clear();
+            _glows[key] = small;
+        }
         return small;
     }
 

@@ -682,4 +682,13 @@ internal sealed class NetworkCard : CardPanel
         catch { /* fall through to the NetworkInterface.Speed fallback */ }
         return -1;
     }
+
+    /// <summary>_tip is a non-control component, so Panel.Dispose (called by the card X
+    /// button's RemoveCard path) does not release it. Dispose it explicitly so repeated
+    /// add/remove cycles don't leave orphaned native tooltip windows for the finalizer.</summary>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _tip.Dispose();
+        base.Dispose(disposing);
+    }
 }

@@ -201,6 +201,16 @@ internal static class Program
             return;
         }
 
+        // Single-instance guard: two instances reading the same Super-I/O ports /
+        // PawnIO driver concurrently can corrupt sensor reads and duplicate tray
+        // icons. A duplicate launch exits quietly after informing the user why.
+        using var instanceMutex = new System.Threading.Mutex(true, "OrionMonitor.SingleInstance", out bool firstInstance);
+        if (!firstInstance)
+        {
+            MessageBox.Show("Orion Monitor is already running.", "Orion Monitor", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         // Offer to install the PawnIO sensor driver if it is missing (self-heal;
         // restarts the app after a successful install). No-op once present.
         PawnIoCheck.EnsureAtStartup();

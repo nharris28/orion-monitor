@@ -1,3 +1,14 @@
+## Orion Monitor 1.7.1
+
+**Fixes**
+- Orion Monitor now guards against running two copies at once: launching a second one tells you it's already running and exits, instead of two instances fighting over sensors and tray icons.
+- Long sessions stay leaner: a few internal caches (glyph glows, network card tooltips) could grow without limit when resizing windows or adding/removing cards repeatedly, slowly eating memory. They're now bounded and released properly.
+- Toggling a GPU between internal and eGPU now snaps the Power card's footer into place immediately — no more gap waiting for a window resize.
+- Reduced background drive scanning on machines where drive-health sensors aren't reported, trimming needless work each poll cycle.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.1.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.0
 
 **New**

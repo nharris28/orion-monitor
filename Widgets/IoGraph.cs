@@ -252,16 +252,6 @@ internal sealed class IoGraph : Control
         return nice * mag;
     }
 
-    /// <summary>Round the raw step up to a 1/2/5 × 10^k "nice" value.</summary>
-    private static double NiceStep(double raw)
-    {
-        if (raw <= 0) return 1;
-        double mag = Math.Pow(10, Math.Floor(Math.Log10(raw)));
-        double norm = raw / mag;
-        double nice = norm < 1.5 ? 1 : norm < 3.5 ? 2 : norm < 7.5 ? 5 : 10;
-        return nice * mag;
-    }
-
     /// <summary>Pixel width needed for the axis labels (widest tick text + breathing room).</summary>
     private float MeasureGutter(Graphics g, double scale, double step)
     {

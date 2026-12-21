@@ -29,7 +29,9 @@ internal sealed class ArrowGlyph : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int w = Width, h = Height;
-        using (var bg = new SolidBrush(BackColor)) g.FillRectangle(bg, ClientRectangle);
+        // Shared caches, not per-paint allocations: this control repaints alongside the
+        // network feed, and Gfx.Brush/RoundPen already own the pen/brush styling policy.
+        g.FillRectangle(Gfx.Brush(BackColor), ClientRectangle);
         if (w < 3 || h < 4) return;
 
         float cx = w / 2f;
@@ -43,12 +45,7 @@ internal sealed class ArrowGlyph : Control
         float headHalf = Math.Min(w * 0.40f, head * 0.62f);
         float inset = stroke / 2f + 0.5f;
 
-        using var pen = new Pen(Ink, stroke)
-        {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round,
-            LineJoin = LineJoin.Round
-        };
+        var pen = Gfx.RoundPen(Ink, stroke);
 
         if (_down)
         {

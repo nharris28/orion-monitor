@@ -157,6 +157,9 @@ internal sealed class TempTrayIcon : IDisposable
     {
         IntPtr handle = bmp.GetHicon();
         bmp.Dispose();
+        // Verified empirically on .NET 8: Icon.FromHandle's wrapper does NOT own the
+        // underlying HICON (disposing the wrapper leaves the handle alive), so the manual
+        // DestroyIcon below is the required ownership pattern, not a belt-and-braces one.
         if (handle == IntPtr.Zero) return; // keep the previous icon if GDI failed
         IntPtr old = lastHandle;
         lastHandle = handle;
