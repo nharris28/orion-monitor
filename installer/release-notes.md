@@ -1,3 +1,12 @@
+## Orion Monitor 1.7.2
+
+**Changes**
+- One term everywhere for externally-powered GPUs: "eGPU". The Power card's strip line now reads "eGPU …W — not in total", the GPU picker tags marked cards "eGPU", and the toggle button on the GPU card says "eGPU" instead of "EXT PSU" — shorter, and it fits cleanly inside the button at every window size.
+- The eGPU toggle's hover tip is now brief: "Excludes this GPU's wattage from the power card's system total".
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.2.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.1
 
 **Fixes**

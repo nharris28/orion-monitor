@@ -58,9 +58,9 @@ internal sealed class GpuSelector : CardPanel
         // PSU" and "external PSU (eGPU dock)". Externally-marked GPUs get their own
         // band on the Power card, floating above the gap — a separate power domain.
         // The setting is keyed by the GPU's real name and persists across restarts.
-        _extBtn = new SegButton("EXT PSU", ToggleExternal) { Surface = Theme.Card, Visible = false };
+        _extBtn = new SegButton("eGPU", ToggleExternal) { Surface = Theme.Card, Visible = false };
         Controls.Add(_extBtn);
-        HelpTips.Register(_extBtn, "Mark the selected GPU as powered by an external PSU (eGPU) — its draw is tracked separately and excluded from the estimated internal total");
+        HelpTips.Register(_extBtn, "Excludes this GPU's wattage from the power card's system total");
 
         _bar = new LoadBar { Height = UiLayout.BarHeight, Width = Width - 32, Location = new Point(UiLayout.Padding + 2, Height - UiLayout.BarBottom) };
         Controls.Add(_bar);
@@ -177,7 +177,7 @@ internal sealed class GpuSelector : CardPanel
             string item = temp > 0 ? $"{label}   ·   {MainForm.TempStr(temp)}" : label;
             // Mark externally-powered GPUs right in the picker list, so the marking is
             // visible even when a DIFFERENT GPU is selected.
-            if (Settings.IsExternalGpu(real)) item += "   ·   ext PSU";
+            if (Settings.IsExternalGpu(real)) item += "   ·   eGPU";
             list.Add(item);
         }
         return list;

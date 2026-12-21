@@ -86,7 +86,7 @@ internal sealed class PowerCard : CardPanel
 
         _strip = new Label { Text = "", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };
         Controls.Add(_strip);
-        HelpTips.Register(_strip, "cpu = package power · gpu = internal board power · rest = fixed allowance for board/RAM/drives/fans (estimate) · ext gpu = external-PSU GPU, excluded from the total");
+        HelpTips.Register(_strip, "cpu = package power · gpu = internal board power · rest = fixed allowance for board/RAM/drives/fans (estimate) · eGPU = external-PSU GPU, excluded from the total");
 
         // Legend dots: one per strip item, colour-matched to the stack band each item
         // names — the same colour language as the storage card's read/write dots and the
@@ -277,7 +277,7 @@ internal sealed class PowerCard : CardPanel
         if (internalW > 0) _stripRow0.Add(($"gpu {(int)Math.Round(internalW)} W", _stripDots[1]));
         _stripRow0.Add(($"rest ≈{RestAllowance} W", _stripDots[2]));
         _stripRow1.Clear();
-        if (externalW > 0) _stripRow1.Add(($"ext gpu {(int)Math.Round(externalW)} W — own PSU, excluded", _stripDots[3]));
+        if (externalW > 0) _stripRow1.Add(($"eGPU {(int)Math.Round(externalW)} W — not in total", _stripDots[3]));
 
         string line1 = string.Join(StripSep, _stripRow0.Select(i => i.Text));
         string line2 = _stripRow1.Count > 0 ? _stripRow1[0].Text : "";
@@ -356,7 +356,7 @@ internal sealed class PowerCard : CardPanel
         _stripRow0.Add(($"gpu {(int)Math.Round(gpuW)} W", _stripDots[1]));
         _stripRow0.Add(($"rest ≈{RestAllowance} W", _stripDots[2]));
         _stripRow1.Clear();
-        _stripRow1.Add(($"ext gpu {(int)Math.Round(extW)} W — own PSU, excluded", _stripDots[3]));
+        _stripRow1.Add(($"eGPU {(int)Math.Round(extW)} W — not in total", _stripDots[3]));
         _strip.Text = string.Join(StripSep, _stripRow0.Select(i => i.Text)) + "\n" + _stripRow1[0].Text;
         Relayout(); // → AlignStripDots places the dots
     }
