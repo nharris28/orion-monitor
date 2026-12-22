@@ -153,10 +153,10 @@ internal sealed class CloseCircleButton : Panel
 }
 
 /// <summary>
-/// A small circular chevron button centred on the header strip that collapses or
-/// expands the header bar (the monitor/options tabs). The chevron faces UP while
-/// the header is expanded and DOWN while it is collapsed, so it always points
-/// toward what a click will do next. Styled to match PlusButton/CloseCircleButton.
+/// A small circular chevron button that collapses or expands the header strip
+/// (the monitor/options tabs). The chevron faces UP while expanded and DOWN while
+/// collapsed, so it always points toward what a click will do next. Styled to
+/// match PlusButton/CloseCircleButton.
 /// </summary>
 internal sealed class ChevronCircleButton : Panel
 {

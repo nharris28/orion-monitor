@@ -10,7 +10,9 @@ namespace HwMonitor;
 /// and a fixed "rest of system" allowance, stacked bottom-up — plus a big estimated-total
 /// number ("≈ N W") and a breakdown strip along the bottom. Each strip item is prefixed
 /// by a colour-matched LegendDot (the same legend language the storage and network cards
-/// use), so every band in the chart has a named, colour-identified marker.
+/// use), so every band in the chart has a named, colour-identified marker. The legend
+/// strip can be collapsed to just the chart by clicking the card's bolt glyph — the glyph
+/// itself is the button — and the choice persists across launches.
 ///
 /// Honesty rules baked into the design:
 ///  - True wall draw is NOT measurable in software; the big number is an ESTIMATE
@@ -26,7 +28,7 @@ internal sealed class PowerCard : CardPanel
 {
     /// <summary>Fixed allowance (watts) for everything software cannot measure:
     /// motherboard, RAM, drives, fans, PSU losses. Deliberately a constant, not a
-    /// measurement — labelled "rest ≈60 W" on the strip so the estimate is visible.</summary>
+    /// measurement — labelled "misc ≈60 W" on the strip so the estimate is visible.</summary>
     internal const int RestAllowance = 60;
 
     /// <summary>Separator between strip items — the app's " · " rhythm. Defined once so
@@ -61,6 +63,9 @@ internal sealed class PowerCard : CardPanel
     private string _sig = "\u0000"; // band-structure signature; a change reconfigures the stack
     private int _stripLines = 1; // the strip's current line count — a change (eGPU toggle) re-anchors the footer
     private bool _demo;
+    // Legend-strip toggle: the card's bolt glyph doubles as the button (click it).
+    // _legendHidden is its state, persisted in Settings exactly like the header collapse.
+    private bool _legendHidden;
 
     /// <summary>The title label — MainForm renames it in place (right-click rename,
     /// saved-title restore) exactly like the other cards' titles.</summary>
@@ -74,9 +79,10 @@ internal sealed class PowerCard : CardPanel
         _title = new Label { Text = "Power", AutoSize = false, Font = new Font(Theme.LightFace, 15f), ForeColor = Theme.Lo, BackColor = Theme.Card };
         Controls.Add(_title);
 
-        _glyph = new Glyph { Kind = GlyphKind.Bolt, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), BackColor = Theme.Card };
+        _glyph = new Glyph { Kind = GlyphKind.Bolt, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), BackColor = Theme.Card, Interactive = true };
         Controls.Add(_glyph);
-        HelpTips.Register(_glyph, "Power draw — CPU package, each internal GPU's board power, and an estimated rest-of-system allowance");
+        _glyph.Click += (s, e) => ToggleLegend();
+        HelpTips.Register(_glyph, "Power draw — CPU package, each internal GPU's board power, and an estimated allowance for board/RAM/drives/fans. Click the bolt to hide or show the legend strip");
 
         _big = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, Theme.BigTempPt), ForeColor = Theme.Hi, BackColor = Theme.Card };
         Controls.Add(_big);
@@ -86,7 +92,7 @@ internal sealed class PowerCard : CardPanel
 
         _strip = new Label { Text = "", AutoSize = true, Font = new Font("Segoe UI", 9f), ForeColor = Theme.Md, BackColor = Theme.Card };
         Controls.Add(_strip);
-        HelpTips.Register(_strip, "cpu = package power · gpu = internal board power · rest = fixed allowance for board/RAM/drives/fans (estimate) · eGPU = external-PSU GPU, excluded from the total");
+        HelpTips.Register(_strip, "cpu = package power · gpu = internal board power · misc = fixed allowance for board/RAM/drives/fans (estimate) · eGPU = external-PSU GPU, excluded from the total");
 
         // Legend dots: one per strip item, colour-matched to the stack band each item
         // names — the same colour language as the storage card's read/write dots and the
@@ -99,6 +105,12 @@ internal sealed class PowerCard : CardPanel
             dot.BringToFront();
             _stripDots.Add(dot);
         }
+
+        // Legend toggle state: read from Settings so the app reopens however the user
+        // left it — exactly like the header collapse. The bolt glyph is the button
+        // (wired above); no separate chevron control needed.
+        _legendHidden = Settings.GetPowerLegendHidden();
+        _strip.Visible = !_legendHidden;
 
         SizeChanged += (s, e) => Relayout();
         Relayout();
@@ -132,8 +144,9 @@ internal sealed class PowerCard : CardPanel
 
     /// <summary>Anchors the card's bottom section — hero-number fit, chart bounds, and
     /// the legend strip — against the card's bottom edge. Single source of truth for that
-    /// geometry: called from Relayout on resize AND from Update whenever the strip's line
-    /// count changes (the eGPU toggle adds/removes the "ext gpu" strip line). An AutoSize
+    /// geometry: called from Relayout on resize, from Update whenever the strip's line
+    /// count changes (the eGPU toggle adds/removes the "ext gpu" strip line), and from
+    /// ToggleLegend (hiding the legend hands every freed pixel to the chart). An AutoSize
     /// label grows DOWNWARD from its top-left corner, so without this re-anchor a line-count
     /// change would leave a dead band at the card's bottom edge until the next resize.</summary>
     private void AnchorFooter()
@@ -142,7 +155,11 @@ internal sealed class PowerCard : CardPanel
         int h = ClientSize.Height;
         float s = CardScale.Factor(w, h);
         int pad = CardScale.L(UiLayout.Padding, s);
-        int stripTop = h - pad - Math.Max(1, _strip.PreferredHeight);
+        // The strip is the footer's only vertical budget. When the legend is hidden the
+        // budget is zero — every freed pixel goes to the chart, which then runs all the
+        // way down to the card's bottom padding (no dead band: there is no chevron to
+        // make room for any more).
+        int stripTop = h - pad - (_legendHidden ? 0 : Math.Max(1, _strip.PreferredHeight));
 
         // Big estimate number sits between the title band and the chart, shrinking to
         // fit short cards exactly like every other card's hero number (no ring here).
@@ -171,7 +188,7 @@ internal sealed class PowerCard : CardPanel
     private void AlignStripDots()
     {
         foreach (var dot in _stripDots) dot.Visible = false;
-        if (_stripRow0.Count == 0) return; // nothing charted yet
+        if (_stripRow0.Count == 0 || _legendHidden) return; // nothing charted yet, or the legend is hidden
 
         int lineCount = _stripRow1.Count > 0 ? 2 : 1;
         int lineH = Math.Max(1, _strip.Height / lineCount); // the label's actual per-line height
@@ -275,14 +292,15 @@ internal sealed class PowerCard : CardPanel
         _stripRow0.Clear();
         _stripRow0.Add((cpu > 0 ? $"cpu {(int)Math.Round(cpu)} W" : "cpu –", _stripDots[0]));
         if (internalW > 0) _stripRow0.Add(($"gpu {(int)Math.Round(internalW)} W", _stripDots[1]));
-        _stripRow0.Add(($"rest ≈{RestAllowance} W", _stripDots[2]));
+        _stripRow0.Add(($"misc ≈{RestAllowance} W", _stripDots[2]));
         _stripRow1.Clear();
-        if (externalW > 0) _stripRow1.Add(($"eGPU {(int)Math.Round(externalW)} W — not in total", _stripDots[3]));
+        if (externalW > 0) _stripRow1.Add(($"eGPU {(int)Math.Round(externalW)} W — excl.", _stripDots[3]));
 
         string line1 = string.Join(StripSep, _stripRow0.Select(i => i.Text));
         string line2 = _stripRow1.Count > 0 ? _stripRow1[0].Text : "";
         _strip.Text = line2.Length > 0 ? line1 + "\n" + line2 : line1;
-        int avail = ClientSize.Width - _strip.Left - CardScale.L(UiLayout.Padding, CardScale.Factor(ClientSize.Width, ClientSize.Height));
+        float sc = CardScale.Factor(ClientSize.Width, ClientSize.Height);
+        int avail = ClientSize.Width - _strip.Left - CardScale.L(UiLayout.Padding, sc);
         if (_strip.Text.Contains('\n'))
         {
             // Two-line strip: ellipsise each line independently against the card width.
@@ -304,6 +322,20 @@ internal sealed class PowerCard : CardPanel
             AnchorFooter();
         }
         AlignStripDots();
+    }
+
+    /// <summary>Hides or reveals the legend strip (the bolt glyph is the button). The
+    /// strip's height is the footer's only vertical budget, so collapsing it hands every
+    /// freed pixel to the chart: AnchorFooter re-derives the chart bounds from the (zero or
+    /// real) footer height, and AlignStripDots hides the dots with the text. The choice is
+    /// persisted, so the app reopens however the user left it — exactly like the header
+    /// collapse.</summary>
+    private void ToggleLegend()
+    {
+        _legendHidden = !_legendHidden;
+        Settings.SetPowerLegendHidden(_legendHidden);
+        _strip.Visible = !_legendHidden;
+        AnchorFooter(); // chart bounds and dot visibility follow the footer height
     }
 
     /// <summary>Rebuilds the stack's band structure from the current GPU list:
@@ -354,9 +386,9 @@ internal sealed class PowerCard : CardPanel
         _stripRow0.Clear();
         _stripRow0.Add(($"cpu {(int)Math.Round(cpuW)} W", _stripDots[0]));
         _stripRow0.Add(($"gpu {(int)Math.Round(gpuW)} W", _stripDots[1]));
-        _stripRow0.Add(($"rest ≈{RestAllowance} W", _stripDots[2]));
+        _stripRow0.Add(($"misc ≈{RestAllowance} W", _stripDots[2]));
         _stripRow1.Clear();
-        _stripRow1.Add(($"eGPU {(int)Math.Round(extW)} W — not in total", _stripDots[3]));
+        _stripRow1.Add(($"eGPU {(int)Math.Round(extW)} W — excl.", _stripDots[3]));
         _strip.Text = string.Join(StripSep, _stripRow0.Select(i => i.Text)) + "\n" + _stripRow1[0].Text;
         Relayout(); // → AlignStripDots places the dots
     }

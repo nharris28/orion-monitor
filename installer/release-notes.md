@@ -1,3 +1,12 @@
+## Orion Monitor 1.7.6
+
+**Power card**
+- The Power card's bolt glyph is now a button: click it to hide the legend strip, and the chart expands to use the freed space. Your choice is remembered between launches, the same way the header collapse works.
+- Shortened the legend wording: the estimated remainder of the system now reads "misc." and externally-powered (eGPU) GPUs read "excl." — same honest labeling, less clutter.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.6.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.5
 
 **Fixes & packaging**

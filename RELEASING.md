@@ -15,7 +15,8 @@ version first). Draft it as part of the release checklist — never an afterthou
 2. **Bump `HwMonitor.csproj`** → `<Version>X.Y.Z</Version>` — the app's single source of truth; the in-app "Check for updates" feature compares against this.
 3. **Bump `OrionMonitor.iss`** → `MyAppVersion` define (installer version + output filename).
 4. **Clean publish (mandatory, non-negotiable):** wipe a fresh empty directory, then
-   `dotnet publish -c Release -r win-x64 --self-contained false -o <empty dir>`. The RID flag is what
+   `dotnet publish -c Release -r win-x64 --self-contained true -o <empty dir>`. Self-contained is what
+   ships (the README promises "nothing else to install"), and the RID flag is what
    selects the WORKING build of `System.Threading.AccessControl` (see RULES.md rule 12 — the generic
    variant silently kills all sensor reading). Never package from an incrementally updated folder.
    **Gate:** run `<empty dir>\OrionMonitor.exe --dump` — must print real sensor lines (~200, 0 exceptions).

@@ -22,6 +22,7 @@ internal static class Settings
         public List<string> cardOrder = new(); // slot index (0..3) -> card id, per the user's arrangement
         public bool startMinimized = false; // begin hidden in the system tray at launch
         public bool headerCollapsed = false; // the header bar (monitor/options tabs) is collapsed to just the chevron strip
+        public bool powerLegendHidden = false; // the power card's legend strip is hidden (its chart expands to the bottom)
         public bool netIpHidden = false; // the network card's IP line is masked ("••••") until clicked
         public string tempUnit = "C"; // temperature display unit: "C", "F", or "K"
         public int trayCpuMode = 0; // CPU tray icon display: 0 = glyph, 1 = temperature text, 2 = both
@@ -57,6 +58,7 @@ internal static class Settings
                 if (doc.cardOrder != null && IsValidCardOrder(doc.cardOrder)) _cardOrder = doc.cardOrder.ToArray();
                 _startMinimized = doc.startMinimized; // absent in older files -> false (default)
                 _headerCollapsed = doc.headerCollapsed; // absent in older files -> false (default)
+                _powerLegendHidden = doc.powerLegendHidden; // absent in older files -> false (legend visible by default)
                 _netIpHidden = doc.netIpHidden; // absent in older files -> false (IP visible by default)
                 _tempUnit = doc.tempUnit is "F" or "K" ? doc.tempUnit : "C"; // absent or hand-edited junk -> Celsius
                 _trayModes[0] = doc.trayCpuMode is >= 0 and <= 2 ? doc.trayCpuMode : 0;
@@ -84,7 +86,7 @@ internal static class Settings
             var dir = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var json = JsonSerializer.Serialize(
-                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop, externalGpus = new List<string>(_externalGpus) }, JsonOpts);
+                new Doc { version = CurrentVersion, names = new Dictionary<string, string>(_names), ioWindow = _ioWindow, netWindow = _netWindow, cardOrder = new List<string>(_cardOrder), startMinimized = _startMinimized, headerCollapsed = _headerCollapsed, powerLegendHidden = _powerLegendHidden, netIpHidden = _netIpHidden, tempUnit = _tempUnit, trayCpuMode = _trayModes[0], trayGpuMode = _trayModes[1], alwaysOnTop = _alwaysOnTop, externalGpus = new List<string>(_externalGpus) }, JsonOpts);
             // Atomic write (external review of 1.7.3, fixed in 1.7.5): serialize to a temp
             // file in the same directory, then replace the live file in one move. If the
             // process is killed mid-write, the previous good settings survive instead of
@@ -101,6 +103,7 @@ internal static class Settings
     private static int _netWindow = 300;
     private static bool _startMinimized;
     private static bool _headerCollapsed;
+    private static bool _powerLegendHidden;
     private static bool _netIpHidden;
     private static bool _alwaysOnTop;
     private static string _tempUnit = "C";
@@ -285,6 +288,18 @@ internal static class Settings
     {
         if (value == _headerCollapsed) return;
         _headerCollapsed = value;
+        Save();
+    }
+
+    /// <summary>True when the power card's legend strip should be hidden (its chart expanded).</summary>
+    public static bool GetPowerLegendHidden() => _powerLegendHidden;
+
+    /// <summary>Persists the power card legend hidden/shown preference. Skips the disk write
+    /// when the value is unchanged, so toggling it repeatedly never spams the disk.</summary>
+    public static void SetPowerLegendHidden(bool value)
+    {
+        if (value == _powerLegendHidden) return;
+        _powerLegendHidden = value;
         Save();
     }
 }

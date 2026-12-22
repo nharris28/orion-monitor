@@ -18,6 +18,26 @@ internal sealed class Glyph : Control
 
     public GlyphKind Kind { get; set; }
 
+    private bool _hover;
+    private bool _interactiveWired;
+
+    /// <summary>When true the glyph acts as a button: hand cursor, hover highlight (the
+    /// same Theme.Hover language the chevron and gear buttons use), and Click fires. Only
+    /// the Power card's bolt uses this today — clicking it toggles the legend strip.</summary>
+    public bool Interactive
+    {
+        set
+        {
+            Cursor = value ? Cursors.Hand : Cursors.Default;
+            if (value && !_interactiveWired)
+            {
+                _interactiveWired = true;
+                MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+                MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+            }
+        }
+    }
+
     /// <summary>Unsized (100% DPI) glyph box. The RAM DIMM, the SSD, and the GPU are wide,
     /// short icons, so each uses a wider box than the square shared by the CPU glyph; their
     /// drawn height is matched to the other glyphs so everything sits at the same size and
@@ -41,6 +61,11 @@ internal sealed class Glyph : Control
         var g = e.Graphics;
         g.Clear(Theme.Card);
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (_hover)
+        {
+            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), Math.Min(Width, Height) / 2f);
+            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
+        }
 
         // The RAM DIMM, the SSD, and the GPU are all rendered from their embedded image in
         // physical pixels (rather than the uniform design-space scale the CPU uses). This lets
@@ -64,7 +89,7 @@ internal sealed class Glyph : Control
 
         float s = Width > 0 ? Width / Design : 1f;
         g.ScaleTransform(s, s);
-        var pen = Gfx.CapPen(Theme.GlyphInk, 1.3f);
+        var pen = Gfx.CapPen(_hover ? Theme.Hi : Theme.GlyphInk, 1.3f);
         if (Kind == GlyphKind.Cpu)
             DrawCpu(g, pen);
         else if (Kind == GlyphKind.Bolt)
