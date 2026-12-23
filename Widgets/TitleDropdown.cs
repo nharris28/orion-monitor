@@ -169,8 +169,21 @@ internal sealed class TitleDropdown : Control
         border.Controls.Add(inner);
         form.Controls.Add(border);
 
-        // place just below the title, left-aligned with it
-        form.Location = PointToScreen(new Point(0, ClientSize.Height));
+        // Place just below the title, left-aligned with it, then clamp the
+        // popup into the screen's working area so it never lands off-screen
+        // (cards near the bottom/right edge, or a window dragged partly off
+        // a monitor, would otherwise make the menu items unclickable). If it
+        // doesn't fit below, flip it above the title.
+        var anchor = PointToScreen(new Point(0, ClientSize.Height));
+        var area = Screen.FromControl(this).WorkingArea;
+        int x = anchor.X, y = anchor.Y;
+        if (x + width > area.Right) x = area.Right - width;
+        if (x < area.Left) x = area.Left;
+        if (y + height > area.Bottom && anchor.Y - height >= area.Top)
+            y = anchor.Y - ClientSize.Height - height; // flip above the title
+        if (y + height > area.Bottom) y = area.Bottom - height; // still doesn't fit: pin to the edge
+        if (y < area.Top) y = area.Top;
+        form.Location = new Point(x, y);
 
         int init = (_selected >= 0 && _selected < list.Items.Count) ? _selected : 0;
         list.SelectedIndex = init;

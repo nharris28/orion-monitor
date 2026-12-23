@@ -65,6 +65,12 @@ internal sealed class NetGlyphs : Control
     // ---- embedded-glyph artwork pipeline (WiFi + Ethernet) --------------------------------
 
     private static readonly Dictionary<string, Bitmap> _masks = new();
+    // Alpha bounding box per mask, computed once on first load. The two source PNGs carry
+    // DIFFERENT amounts of transparent padding, so drawing by canvas dimensions renders the
+    // pair at inconsistent apparent sizes (one glyph reads smaller/misshapen). Scaling the
+    // drawing by the CONTENT box instead of the canvas normalises both glyphs to the same
+    // design footprint regardless of how much padding the art file happens to include.
+    private static readonly Dictionary<string, Rectangle> _maskBBox = new();
     // Cache key: (mask, tint colour, opacity percent). The glow passes need the same tint at
     // reduced alpha; baking that into cached bitmaps keeps the paint path to plain
     // DrawImage calls. (.NET's System.Drawing.Common has no DrawImage overload taking
@@ -102,6 +108,45 @@ internal sealed class NetGlyphs : Control
         var raw = new Bitmap(stream);
         lock (_masks) _masks[resourceName] = raw;
         return raw;
+    }
+
+    /// <summary>The bounding box of non-zero-alpha pixels in a mask, computed once and
+    /// cached. Falls back to the full canvas if the mask is somehow fully transparent.</summary>
+    internal static Rectangle GetMaskBBox(string resourceName)
+    {
+        lock (_maskBBox)
+        {
+            if (_maskBBox.TryGetValue(resourceName, out var cached)) return cached;
+        }
+        var mask = GetMask(resourceName);
+        var rect = new Rectangle(0, 0, mask.Width, mask.Height);
+        BitmapData bd = mask.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        int minX = mask.Width, minY = mask.Height, maxX = -1, maxY = -1;
+        try
+        {
+            int len = Math.Abs(bd.Stride) * mask.Height;
+            var buf = new byte[len];
+            Marshal.Copy(bd.Scan0, buf, 0, len);
+            int stride = Math.Abs(bd.Stride);
+            for (int y = 0; y < mask.Height; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < mask.Width; x++)
+                {
+                    if (buf[row + x * 4 + 3] != 0)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+        }
+        finally { mask.UnlockBits(bd); }
+        var bbox = maxX >= 0 ? Rectangle.FromLTRB(minX, minY, maxX + 1, maxY + 1) : rect;
+        lock (_maskBBox) _maskBBox[resourceName] = bbox;
+        return bbox;
     }
 
     /// <summary>Returns a tinted copy of <paramref name="mask"/> (RGB replaced with
@@ -156,6 +201,7 @@ internal sealed class NetGlyphs : Control
             if (_glows.TryGetValue(key, out var cached)) return cached;
         }
         var mask = GetMask(resourceName);
+        var bbox = GetMaskBBox(resourceName);
         // The halo canvas is padded by P on every side so the box blur has transparent
         // margin to fade into. Without padding, glyphs whose strokes touch the mask edge
         // (the Ethernet jack's square outline) get hard-clipped by the bitmap boundary,
@@ -169,7 +215,9 @@ internal sealed class NetGlyphs : Control
             gg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
             gg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             gg.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
-            gg.DrawImage(mask, new Rectangle(pad, pad, pw, ph));
+            // Draw only the CONTENT box of the mask, scaled to pw×ph — not the full canvas,
+            // whose transparent padding would shrink the halo relative to the crisp glyph.
+            gg.DrawImage(mask, new Rectangle(pad, pad, pw, ph), bbox, GraphicsUnit.Pixel);
         }
         var rect = new Rectangle(0, 0, cw, ch);
         BitmapData bd = small.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
@@ -252,12 +300,17 @@ internal sealed class NetGlyphs : Control
     /// DrawImage calls.</summary>
     private static void DrawMaskedGlyph(Graphics g, float x, float s, string maskResource, Color? glow, float widthUnits)
     {
-        var img = GetTinted(GetMask(maskResource), glow ?? Theme.GlyphInk);
+        var mask = GetMask(maskResource);
+        var bbox = GetMaskBBox(maskResource);
+        var img = GetTinted(mask, glow ?? Theme.GlyphInk);
         g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
         g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
         g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
 
-        float aspect = img.Width / (float)img.Height;
+        // The drawing aspect comes from the CONTENT box, not the canvas: the two source
+        // PNGs carry different transparent padding, and scaling by canvas dimensions is
+        // what made one glyph read smaller/misshapen against the other.
+        float aspect = bbox.Width / (float)bbox.Height;
         // Width is the requested design-space width; height follows the artwork's own
         // aspect ratio; centred in the 26-unit cell on both axes.
         float dw = widthUnits * s;
@@ -270,7 +323,7 @@ internal sealed class NetGlyphs : Control
 
         if (glow is null)
         {
-            g.DrawImage(img, dx, dy, dw, dh);
+            g.DrawImage(img, new RectangleF(dx, dy, dw, dh), bbox, GraphicsUnit.Pixel);
             return;
         }
 
@@ -288,6 +341,6 @@ internal sealed class NetGlyphs : Control
         int radius = Math.Max(1, Math.Min(pw, ph) / 8);
         int pad = 2 * radius + 2;
         g.DrawImage(halo, dx - pad, dy - pad, halo.Width, halo.Height);
-        g.DrawImage(img, dx, dy, dw, dh);
+        g.DrawImage(img, new RectangleF(dx, dy, dw, dh), bbox, GraphicsUnit.Pixel);
     }
 }

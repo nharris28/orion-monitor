@@ -4,7 +4,7 @@
 
 #define MyAppName    "Orion Monitor"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.6"
+  #define MyAppVersion "1.7.7"
 #endif
 #define MyAppPublisher "Orion Watches"
 #define MyAppExeName "OrionMonitor.exe"
@@ -51,7 +51,7 @@ Name: "startup"; Description: "Start Orion Monitor at &login"; GroupDescription:
 
 [Files]
 Source: "{#MyAppSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#MyAppProject}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyAppProject}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PawnIOInstaller}"; Flags: dontcopy
 
 [Icons]

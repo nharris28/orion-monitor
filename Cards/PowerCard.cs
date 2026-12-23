@@ -161,16 +161,36 @@ internal sealed class PowerCard : CardPanel
         // make room for any more).
         int stripTop = h - pad - (_legendHidden ? 0 : Math.Max(1, _strip.PreferredHeight));
 
+        // The chart's minimum band is derived from the stack widget's own paint floor
+        // (PowerStack.MinPaintH) plus the bottom gap the stack's bounds subtract — one
+        // source of truth, so the card never hides a chart the widget could paint, and never
+        // grants one it can't render.
+        int gap = Math.Max(2, CardScale.L(2, s));
+        int minBand = CardScale.L(PowerStack.MinPaintH, s) + gap;
+
         // Big estimate number sits between the title band and the chart, shrinking to
         // fit short cards exactly like every other card's hero number (no ring here).
-        UiLayout.FitBigTemp(_big, _title.Bottom, stripTop - CardScale.L(4, s), s, pad, reserveRing: false);
+        // reserveBelow guarantees the chart's minimum band is NEVER eaten by the hero:
+        // FitBigTemp shrinks the hero (never below the shared 14 px floor) until its real
+        // rendered height leaves at least minBand below it, so the chartOn cutoff below can
+        // only fail on the width check or on cards too short even for the floor + minBand.
+        UiLayout.FitBigTemp(_big, _title.Bottom, stripTop - CardScale.L(4, s), s, pad, reserveRing: false, reserveBelow: minBand);
 
         // The stacked-area chart fills everything between the big number and the strip,
         // edge to edge — the same "chart IS the body" treatment the network card uses.
         int chartTop = Math.Max(_big.Bottom, _title.Bottom + CardScale.L(2, s)) + CardScale.L(2, s);
-        bool chartOn = w - pad * 2 >= 44 && stripTop - chartTop >= 22;
-        _stack.Bounds = chartOn ? new Rectangle(pad, chartTop, w - pad * 2, stripTop - chartTop - Math.Max(2, CardScale.L(2, s))) : Rectangle.Empty;
+        // Both cutoffs are scale-aware (CardScale.L) and sourced from the stack's own paint
+        // floor — a fixed unscaled cutoff hid the chart at every size on 150%-DPI systems,
+        // and a fixed scaled one discarded bands the widget could still paint (the old 22 px
+        // constant hid drawable 14–20 px bands on short cards). The chart is now visible at
+        // every card size the grid can produce except cards shorter than floor + gap.
+        bool chartOn = w - pad * 2 >= CardScale.L(44, s) && stripTop - chartTop >= minBand;
+        _stack.Bounds = chartOn ? new Rectangle(pad, chartTop, w - pad * 2, stripTop - chartTop - gap) : Rectangle.Empty;
         _stack.Visible = chartOn;
+#if ORION_TEST
+        if (Environment.GetEnvironmentVariable("ORION_DEBUG_POWER") == "1")
+            Console.Error.WriteLine($"power w={w} h={h} s={s:F2} stripTop={stripTop} chartTop={chartTop} band={stripTop - chartTop} minBand={minBand} chartOn={chartOn}");
+#endif
 
         // The strip is indented by exactly one dot + gap, so its legend dots sit flush
         // with the card's left padding — the same treatment the network card gives its

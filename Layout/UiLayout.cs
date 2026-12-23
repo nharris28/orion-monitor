@@ -101,7 +101,7 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
     /// size font, the label is pulled up toward the title and its font is shrunk to fit,
     /// so the ring below it keeps a real size instead of collapsing.
     /// </summary>
-    internal static void FitBigTemp(Label big, int titleBottom, int barTop, float s, int pad, bool reserveRing = true)
+    internal static void FitBigTemp(Label big, int titleBottom, int barTop, float s, int pad, bool reserveRing = true, int reserveBelow = 0)
     {
         var f = ScaledFonts.Get(s);
         int gap = CardScale.L(4, s);
@@ -125,7 +125,15 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
         // remains after the ring's reservation — a wider card fills more space, it never
         // shrinks the hero below what would actually fit.
         int budget = Math.Max(0, barTop - top - gap);
-        if (budget < fontWant + ringWant)
+        if (reserveBelow > 0)
+        {
+            // Caller guarantees a band of reserveBelow px below the hero (e.g. the power
+            // card's chart). The hero must NEVER eat that band: shrink it by its REAL
+            // rendered height (BigFit's 0.5pt quantization can overshoot the request by a
+            // pixel or two) until it fits the allowance.
+            big.Font = FitHeroWithin(budget - reserveBelow, fontWant, fontFloor, f.Big);
+        }
+        else if (budget < fontWant + ringWant)
         {
             int fontPx = Math.Min(fontWant, Math.Max(fontFloor, (int)(budget * 0.45f)));
             big.Font = ScaledFonts.BigFit(f.Big, fontPx);
@@ -135,6 +143,28 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
             big.Font = f.Big;
         }
         big.Location = new Point(pad, top);
+    }
+
+    /// <summary>
+    /// Shrinks a hero font until its real rendered height fits <paramref name="heightBudget"/>,
+    /// never below <paramref name="floor"/>. BigFit's 0.5pt quantization can overshoot the
+    /// requested height by a pixel or two, so we step down in whole-px requests until the
+    /// actual font height stops shrinking (the floor) or fits.
+    /// </summary>
+    private static Font FitHeroWithin(int heightBudget, int fontWant, int fontFloor, Font reference)
+    {
+        int target = Math.Max(Math.Min(heightBudget, fontWant), fontFloor);
+        if (target >= fontWant) return reference;
+        var cand = ScaledFonts.BigFit(reference, target);
+        int lastH = cand.Height;
+        while (cand.Height > target)
+        {
+            var next = ScaledFonts.BigFit(reference, target - 1);
+            if (next.Height >= lastH) break; // floor reached — nothing smaller exists
+            cand = next;
+            lastH = cand.Height;
+        }
+        return cand;
     }
 
     /// <summary>

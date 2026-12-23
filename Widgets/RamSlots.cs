@@ -40,27 +40,42 @@ internal sealed class RamSlots : Control
         BackColor = Theme.Card;
     }
 
-    // ASUS/AMI firmware publishes SMBIOS Type 17 device locators shaped like
-    // "Controller0-DIMM1": the controller index picks the memory channel
-    // (0→A, 1→B, …) and the DIMM index is the 0-based slot within the channel,
-    // which is what maps to the silkscreen names (A1, A2, B1, B2) read off the
-    // board. Only this exact shape is translated; every other board keeps its
-    // own locator string verbatim — nothing is invented.
+    // Two firmware locator shapes are translated to the silkscreen names
+    // (A1, A2, B1, B2) read off the board:
+    //  • ASUS/AMI: "Controller0-DIMM1" — the controller index picks the
+    //    channel (0→A, 1→B, …) and the DIMM index is the 0-based slot.
+    //  • Gigabyte: "ChannelA-DIMM0" — the channel letter is explicit and the
+    //    slot index is 0-based. Separators/space between the parts vary,
+    //    so they are optional.
+    // Every other board keeps its own locator string verbatim — nothing is invented.
     private static readonly Regex ControllerDimm =
         new(@"^Controller(\d+)-DIMM(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ChannelDimm =
+        new(@"^Channel([A-H])[\s_\-]*DIMM[\s_\-]*(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>Maps a firmware Device Locator to a short channel label
-    /// ("A1", "B2", …). Returns null when the string doesn't have the known
+    /// ("A1", "B2", …). Returns null when the string doesn't have a known
     /// shape, so the caller can fall back to the verbatim locator.</summary>
     private static string? ChannelLabel(string? locator)
     {
         if (string.IsNullOrWhiteSpace(locator)) return null;
         var m = ControllerDimm.Match(locator);
-        if (!m.Success) return null;
-        int channel = int.Parse(m.Groups[1].Value);
-        int slot = int.Parse(m.Groups[2].Value) + 1; // firmware is 0-based, silkscreen is 1-based
-        if (channel is < 0 or > 25 || slot < 1) return null;
-        return $"{(char)('A' + channel)}{slot}";
+        if (m.Success)
+        {
+            int channel = int.Parse(m.Groups[1].Value);
+            int slot = int.Parse(m.Groups[2].Value) + 1; // firmware is 0-based, silkscreen is 1-based
+            if (channel is < 0 or > 25 || slot < 1) return null;
+            return $"{(char)('A' + channel)}{slot}";
+        }
+        m = ChannelDimm.Match(locator);
+        if (m.Success)
+        {
+            char channel = char.ToUpperInvariant(m.Groups[1].Value[0]);
+            int slot = int.Parse(m.Groups[2].Value) + 1; // firmware is 0-based, silkscreen is 1-based
+            if (slot < 1) return null;
+            return $"{channel}{slot}";
+        }
+        return null;
     }
 
     /// <summary>Parses the firmware's SMBIOS Type 17 devices into the slot model.

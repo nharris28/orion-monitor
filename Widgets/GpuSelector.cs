@@ -105,21 +105,7 @@ internal sealed class GpuSelector : CardPanel
         var f = ScaledFonts.Get(s);
 
         _picker.Font = f.Title;
-        // The eGPU toggle shares the title row with the picker: it only exists while a
-        // GPU is selected, and the picker shrinks to make room for it (never overlaps).
-        bool showExt = _demo || (_gpus.Count > 0 && _picker.SelectedIndex >= 0 && _picker.SelectedIndex < _gpus.Count);
-        _extBtn.Visible = showExt;
-        int btnW = showExt ? CardScale.L(64, s) : 0;
-        _extBtn.TextScale = 8f * s / 9.5f; // match the title font's point size exactly
-        int titleY = CardScale.L(UiLayout.TitleTop, s);
-        int titleH = UiLayout.TitleBandH(s, f.Title);
-        _picker.Bounds = new Rectangle(pad, titleY, Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - btnW - CardScale.L(40, s)), titleH);
-        if (showExt)
-        {
-            int extGlyphW = CardScale.L(UiLayout.GpuGlyphW, s);
-            int btnH = Math.Max(16, CardScale.L(20, s));
-            _extBtn.Bounds = new Rectangle(w - extGlyphW - pad - btnW - CardScale.L(8, s), titleY + (titleH - btnH) / 2, btnW, btnH);
-        }
+        LayoutTitleRow();
 
         // The GPU icon is wide (PCB + fan), so give it the same wide box the SSD uses rather
         // than a square — otherwise the wide art is width-clamped and its corner clips.
@@ -154,6 +140,29 @@ internal sealed class GpuSelector : CardPanel
         // Ring sits directly below the temperature number at a FIXED position (card padding);
         // Y is derived from the label's real height so it never overlaps at any DPI.
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, s);
+    }
+
+    /// <summary>Positions the title row: the picker plus, when a GPU is selected, the eGPU
+    /// toggle sharing the row (the picker shrinks to make room, never overlapping). Single
+    /// source of truth for the row's geometry — called from Relayout AND from UpdateInfo,
+    /// so the toggle can never appear at an unpositioned (0,0) default when a GPU first
+    /// shows up without a window resize having occurred.</summary>
+    private void LayoutTitleRow()
+    {
+        int w = ClientSize.Width;
+        float s = CardScale.Factor(w, ClientSize.Height);
+        int pad = CardScale.L(UiLayout.Padding, s);
+        bool showExt = _demo || (_gpus.Count > 0 && _picker.SelectedIndex >= 0 && _picker.SelectedIndex < _gpus.Count);
+        _extBtn.Visible = showExt;
+        if (!showExt) return;
+        int btnW = CardScale.L(64, s);
+        _extBtn.TextScale = 8f * s / 9.5f; // match the title font's point size exactly
+        int titleY = CardScale.L(UiLayout.TitleTop, s);
+        int titleH = UiLayout.TitleBandH(s, ScaledFonts.Get(s).Title);
+        _picker.Bounds = new Rectangle(pad, titleY, Math.Max(120, w - CardScale.L(UiLayout.GpuGlyphW, s) - btnW - CardScale.L(40, s)), titleH);
+        int extGlyphW = CardScale.L(UiLayout.GpuGlyphW, s);
+        int btnH = Math.Max(16, CardScale.L(20, s));
+        _extBtn.Bounds = new Rectangle(w - extGlyphW - pad - btnW - CardScale.L(8, s), titleY + (titleH - btnH) / 2, btnW, btnH);
     }
 
     public void Populate(IEnumerable<IHardware> hardware)
@@ -266,6 +275,7 @@ internal sealed class GpuSelector : CardPanel
             _bar.Value = 0;
             _ring.Value = 0;
             RepositionRing();
+            LayoutTitleRow();
             return;
         }
 
@@ -307,6 +317,7 @@ internal sealed class GpuSelector : CardPanel
         _ring.Value = (float)Math.Clamp(load / 100.0, 0, 1);
         LastMainTemp = temp;
         RepositionRing();
+        LayoutTitleRow();
     }
 
     // Metric readout split across two single-line labels: volts + watts on the first,

@@ -27,6 +27,13 @@ internal sealed class PowerStack : Control
     // surface until the user asks for one.
     private const int Capacity = 300;
 
+    /// <summary>Minimum paint height (unscaled px) this control will render. Single source
+    /// of truth for the chart's visibility cutoff: PowerCard.AnchorFooter derives its
+    /// minimum band from this constant (plus the stack's bottom gap), so a chart the card
+    /// deems visible is never skipped here, and no chart is ever granted less than it can
+    /// paint. Scaled with CardScale like every other metric.</summary>
+    internal const int MinPaintH = 12;
+
     private float[][] _buf = System.Array.Empty<float[]>();
     private double[] _ema = System.Array.Empty<double>();
     private bool[] _external = System.Array.Empty<bool>();
@@ -111,7 +118,7 @@ internal sealed class PowerStack : Control
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         int w = ClientSize.Width, h = ClientSize.Height;
-        if (w < 20 || h < 12) return;
+        if (w < 20 || h < CardScale.L(MinPaintH, CardScale.Factor(w, h))) return;
 
         float left = 3f, right = w - 3f, top = 3f, bottom = h - 3f;
         float pw = right - left, ph = bottom - top;

@@ -1,3 +1,15 @@
+## Orion Monitor 1.7.7
+
+**Fixes (multi-system compatibility)**
+- RAM slot labels now read correctly on Gigabyte boards: memory channel names like "ChannelA-DIMM0" are recognized and shown in the familiar A1/A2/B1/B2 style, matching other vendors.
+- Dropdown menus (storage drive picker and friends) can no longer open off-screen — popups are kept inside the visible area, flipping above the menu when it's near the bottom edge.
+- Network card glyphs (Wi-Fi / Ethernet) are normalized to the same size and stay crisp at any window scale and DPI.
+- The eGPU toggle on the GPU card now positions itself immediately when a GPU is detected — no window resize needed to make it appear correctly.
+- The Power card's graph now stays visible at every window size and display scaling — it no longer disappears in certain window-height bands (most noticeable on high-DPI displays).
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.7.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.6
 
 **Power card**
