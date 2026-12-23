@@ -105,3 +105,22 @@ was correct. The bug lived in the *publish pipeline*, invisible to source audits
 15. **Verify what you shipped, not what you wrote.** After every push, confirm the GitHub release asset exists
     and matches expectations (name, size, provenance). The v1.7.4 tainted asset sat on GitHub while local
     testing passed — because local testing tested the local folder, not the published artifact.
+
+## Threaded acquisition — Fetch/Apply split (added 2026-12-22)
+Standing rule after audit item #2 moved SMART ioctls, adapter enumeration and DriveInfo volume
+queries off the UI thread (NetworkCard, HealthCard, DriveSelector now implement IFetchable):
+1. **No OS/hardware queries on the UI tick path.** Any per-tick work that touches the OS (SMART,
+   network enumeration, volume scans, WMI) lives in a card's `Fetch()` (poll thread). `ApplyFetch()`
+   may only paint pre-fetched fields. A new hardware-backed card must implement `IFetchable` or
+   document why it is pure (e.g., GpuSelector only reads LHM's already-cached sensor values).
+2. **Handshake fields are single-assignment writes.** Background thread writes; UI thread consumes.
+   Reference/aligned-long writes are atomic on x64; worst-case torn read costs one frame of stale text.
+   Never mutate a control from `Fetch()`, and never query the OS from `ApplyFetch()`.
+3. **Ordering guarantee depends on OnTick structure.** Fetch() completes before the blocking Invoke
+   delivers Apply(); the handle release/acquire inside Invoke is what publishes the fields. If OnTick
+   is ever restructured (Fetch moved after Invoke, or made asynchronous), this guarantee breaks —
+   re-verify memory visibility when touching OnTick.
+4. **Composition keeps old callers honest.** `Refresh*()` remains as `Fetch(); ApplyFetch();` for
+   one-shot UI-thread callers (unit change, QA). Do not re-inline those bodies into callers.
+5. **UI-affine enumeration stays on the UI thread.** `RebuildFetchTargets()` walks the control tree
+   under `_fetchGate`; the background thread only snapshots the array. Keep it that way.

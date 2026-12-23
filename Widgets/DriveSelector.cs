@@ -8,7 +8,7 @@ namespace HwMonitor;
 /// Storage card: a title dropdown that lists every drive, with the selected drive
 /// pinned to the top. Shows live temperature and a read/write readout.
 /// </summary>
-internal sealed class DriveSelector : CardPanel
+internal sealed class DriveSelector : CardPanel, IFetchable
 {
     private TitleDropdown _picker = null!;
     private Glyph _glyph = null!;
@@ -260,12 +260,28 @@ internal sealed class DriveSelector : CardPanel
             _drives.Insert(0, d);
         }
         _picker.SetItems(BuildItems(), 0);
+        Fetch(); // sync the ring's used-fraction to the newly selected drive (user-initiated; one-shot volume scan on the UI thread is fine here)
         _graph.Clear();
         UpdateInfo();
     }
 
-    // Re-renders the drive menu labels and the big readout using the active temperature unit.
-    public void RefreshTemps()
+    // UI-thread entry point (kept for one-shot callers, e.g. the temperature-unit change):
+    // composes the two-phase pipeline used by MainForm's polling loop.
+    public void RefreshTemps() { Fetch(); ApplyFetch(); }
+
+    /// <summary>Fetch phase — runs on the MainForm poll (background) thread. Pre-computes
+    /// the DriveInfo-backed used-space fraction for the usage ring so the UI thread never
+    /// queries volumes. The SelectedIndex read is a plain int field read; safe cross-thread.</summary>
+    private float _pendUsedFrac;
+    public void Fetch()
+    {
+        int idx = _picker.SelectedIndex;
+        _pendUsedFrac = idx >= 0 && idx < _drives.Count ? StorageUsedFraction(_drives[idx]) : 0f;
+    }
+
+    /// <summary>Apply phase — UI thread. Re-renders the drive menu labels and the big
+    /// readout from pre-fetched values.</summary>
+    public void ApplyFetch()
     {
         int sel = _picker.SelectedIndex;
         _picker.SetItems(BuildItems(), sel);
@@ -302,7 +318,7 @@ internal sealed class DriveSelector : CardPanel
         var io = ReadIo(d);
         _io.Text = IoLine(io.read, io.write, io.throughput);
         _bar.Value = MainForm.TempBarValue(temp, 100);
-        _ring.Value = StorageUsedFraction(d);
+        _ring.Value = _pendUsedFrac; // pre-fetched on the poll thread (audit #2: UI-thread I/O)
         // One sample per tick feeds the rolling activity chart (label + graph share the read).
         _graph.Push(io.read, io.write);
         RepositionRing();

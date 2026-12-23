@@ -46,6 +46,12 @@ public sealed partial class MainForm
     private volatile bool _shuttingDown;
     private Task? _pollTask;
 
+    // Audit #2 (UI-thread I/O): cards whose per-tick OS queries (SMART ioctls, adapter
+    // enumeration, DriveInfo volume scans) now run on the poll thread implement IFetchable.
+    // Rebuilt on the UI thread during Apply() — enumerating the control tree is UI-affine.
+    private readonly List<IFetchable> _fetchTargets = new();
+    private readonly object _fetchGate = new();
+
     // Render-harness only: when true the live sensor poll is disabled so a deterministic
     // demo snapshot can be captured. Never set in the normal running app.
     private bool _pollSuspended;
@@ -123,6 +129,7 @@ public sealed partial class MainForm
                 foreach (var d in FindCardPanels<DriveSelector>("storage")) d.Populate(computer.Hardware);
                 foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.Populate(computer.Hardware);
                 foreach (var pw in FindCardPanels<PowerCard>("power")) pw.Populate(computer.Hardware);
+                RebuildFetchTargets(); // so the very first tick already fetches for live cards (no dash flash)
                 OnTick(this, EventArgs.Empty);
                 if (!_pollSuspended) _timer.Start();
             });
@@ -216,6 +223,11 @@ public sealed partial class MainForm
                     }
                 }
                 snap = Gather(computer);
+
+                // Audit #2 (UI-thread I/O): run every card's pure data-acquisition phase
+                // here, on this background thread. The UI callback below only paints values
+                // that Fetch() already gathered.
+                if (ok) FetchCards();
             }
             catch (Exception ex)
             {
@@ -263,6 +275,35 @@ public sealed partial class MainForm
         _computer = null;
         Interlocked.Exchange(ref _consecutiveFailures, 0);
         Task.Run(Start);
+    }
+
+    // Audit #2: the background half of the card refresh. Snapshots the target list under
+    // the gate (the UI thread may rebuild it when cards are added/removed) and runs each
+    // card's pure-acquisition Fetch(). A throwing card is logged and skipped — it must not
+    // take down the gather.
+    private void FetchCards()
+    {
+        IFetchable[] targets;
+        lock (_fetchGate) targets = _fetchTargets.ToArray();
+        foreach (var t in targets)
+        {
+            try { t.Fetch(); }
+            catch (Exception ex) { ErrLog("fetch", ex); }
+        }
+    }
+
+    // UI-thread only: rebuild the fetch-target list. Called after Apply() and after the
+    // startup Populate pass so the target set tracks card add/remove (1-tick staleness is
+    // harmless — the first tick after a change simply paints the previous fetch).
+    private void RebuildFetchTargets()
+    {
+        lock (_fetchGate)
+        {
+            _fetchTargets.Clear();
+            foreach (var n in FindCardPanels<NetworkCard>("net")) _fetchTargets.Add(n);
+            foreach (var hc in FindCardPanels<HealthCard>("health")) _fetchTargets.Add(hc);
+            foreach (var d in FindCardPanels<DriveSelector>("storage")) _fetchTargets.Add(d);
+        }
     }
 
     // The header status text/square dot were removed with the settings restructure (the
@@ -658,12 +699,16 @@ public sealed partial class MainForm
         // Live device pickers (GPU + drives) read the selected hardware's sensors directly,
         // so refresh them here on every tick to keep the big readouts, detail lines, and
         // list labels current.
-        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps(); // pure LHM sensor reads — no OS I/O
         foreach (var pw in FindCardPanels<PowerCard>("power")) pw.Update(s);
-        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
-        foreach (var hc in FindCardPanels<HealthCard>("health")) hc.RefreshHealth();
-        foreach (var n in FindCardPanels<NetworkCard>("net")) n.RefreshNet();
+        // Audit #2: these three used to run their OS queries (DriveInfo volume scans, SMART
+        // ioctls, adapter enumeration) on the UI thread inside the Refresh* calls. Their
+        // Fetch() half now runs on the poll thread (see OnTick); here we only paint.
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.ApplyFetch();
+        foreach (var hc in FindCardPanels<HealthCard>("health")) hc.ApplyFetch();
+        foreach (var n in FindCardPanels<NetworkCard>("net")) n.ApplyFetch();
         foreach (var cc in FindCardPanels<CpuCoreCard>("cpucore")) cc.UpdateCores(s);
+        RebuildFetchTargets(); // control tree may have changed (card add/remove); UI thread only
 
         // Mirror the live temps into the system-tray icons (only re-render when the
         // displayed reading actually changes, so this stays cheap).

@@ -25,7 +25,7 @@ namespace HwMonitor;
 /// The chart window is floored at 5 minutes — network traffic is slow-moving, so
 /// shorter windows read as noise.
 /// </summary>
-internal sealed class NetworkCard : CardPanel
+internal sealed class NetworkCard : CardPanel, IFetchable
 {
     // Chart hues for this card — cool green (download) and violet (upload). Chosen to be
     // clearly distinct from the storage graph's cyan/amber pair so a user can tell the
@@ -390,22 +390,64 @@ internal sealed class NetworkCard : CardPanel
 
     // ---- live data ----
 
-    /// <summary>Called once per sensor tick. Adapter enumeration is throttled to ~2 s
-    /// (GetAllNetworkInterfaces is comparatively expensive); byte counters are read every
-    /// tick and turned into rates from the previous sample.</summary>
-    public void RefreshNet()
+    /// <summary>UI-thread entry point (kept for one-shot callers): composes the two-phase
+    /// pipeline. Adapter enumeration is throttled to ~2 s (GetAllNetworkInterfaces is
+    /// comparatively expensive); byte counters are read every tick and turned into rates
+    /// from the previous sample.</summary>
+    public void RefreshNet() { Fetch(); ApplyFetch(); }
+
+    // ---- Two-phase split (audit #2: UI-thread I/O) ----------------------------------
+    // Fetch() runs on the MainForm poll thread and acquires data only; ApplyFetch() runs on
+    // the UI thread and paints ONLY pre-fetched values. The handshake fields below are
+    // single-assignment writes (atomic for references/longs on x64; a torn double read can
+    // cost one frame of slightly-off rate text at worst).
+    private bool _selChanged;
+    private string _pendingTitle = "No network";
+    private Color? _pendWifiGlow;
+    private Color? _pendEthGlow;
+    private long _pendLinkSp;
+
+    /// <summary>Fetch phase — background thread. Pure data acquisition: adapter
+    /// enumeration, byte-counter sampling, link speed. Never touches a control.</summary>
+    public void Fetch()
     {
         if (_demo) return;
         long now = Environment.TickCount64;
         if (now - _lastScan >= 2000)
         {
             _lastScan = now;
-            ScanAdapters();
+            ScanFetch();
         }
-        Sample(now);
+        SampleFetch(now);
     }
 
-    private void ScanAdapters()
+    /// <summary>Apply phase — UI thread. Paints only pre-fetched values.</summary>
+    public void ApplyFetch()
+    {
+        if (_demo) return;
+        if (_selChanged)
+        {
+            _selChanged = false;
+            _graph.Clear();
+            _title.Text = _pendingTitle;
+            UpdateIpLine();
+        }
+        _glyphs.WifiGlow = _pendWifiGlow;
+        _glyphs.EthernetGlow = _pendEthGlow;
+        if (_havePrev)
+        {
+            SetRatesText(RateFmt.Rate(_dl), RateFmt.Rate(_ul));
+            _graph.Push((float)_dl, (float)_ul);
+        }
+        else
+        {
+            SetRatesText("–", "–");
+        }
+        _link.Text = "link " + (_pendLinkSp > 0 ? RateFmt.Rate(_pendLinkSp) : "–");
+        AlignRatesGlyphs();
+    }
+
+    private void ScanFetch()
     {
         NetworkInterface? best = null;
         bool bestHasGateway = false;
@@ -443,7 +485,7 @@ internal sealed class NetworkCard : CardPanel
             // fell through and cleared everything). Only the glow probe still runs.
             // A successful scan that finds NO adapters is a different state and is
             // handled by the normal compare/cleanup path below.
-            UpdateGlow();
+            GlowFetch();
             return;
         }
 
@@ -456,10 +498,9 @@ internal sealed class NetworkCard : CardPanel
             _selected = best;
             _havePrev = false;
             _dl = _ul = 0;
-            _graph.Clear();
             _ipText = ResolveIpText(best);
-            UpdateIpLine();
-            _title.Text = best != null && !string.IsNullOrWhiteSpace(best.Name) ? best.Name : "No network";
+            _selChanged = true;
+            _pendingTitle = best != null && !string.IsNullOrWhiteSpace(best.Name) ? best.Name : "No network";
         }
         // Drop byte-counter history for adapters that disappeared (VPN connect/disconnect churn).
         foreach (var key in _seen.Keys.ToList())
@@ -468,16 +509,15 @@ internal sealed class NetworkCard : CardPanel
         // Glow refresh runs on EVERY scan (independent of adapter changes): the
         // reachability probe throttles itself internally, and the blue/amber state
         // can flip while the selected adapter stays the same.
-        UpdateGlow();
+        GlowFetch();
     }
 
-    private void Sample(long now)
+    private void SampleFetch(long now)
     {
         var sel = _selected;
         if (sel == null)
         {
-            SetRatesText("–", "–");
-            _link.Text = "link –";
+            _pendLinkSp = 0;
             return;
         }
 
@@ -507,22 +547,10 @@ internal sealed class NetworkCard : CardPanel
             _seen[sel.Id] = (rx, tx, now);
         }
 
-        if (_havePrev)
-        {
-            SetRatesText(RateFmt.Rate(_dl), RateFmt.Rate(_ul));
-            _graph.Push((float)_dl, (float)_ul);
-        }
-        else
-        {
-            SetRatesText("–", "–");
-        }
-
-        long sp = LinkSpeed(sel);
-        _link.Text = "link " + (sp > 0 ? RateFmt.Rate(sp) : "–");
-        AlignRatesGlyphs();
+        _pendLinkSp = LinkSpeed(sel);
     }
 
-    private void UpdateGlow()
+    private void GlowFetch()
     {
         Color? glow = null;
         bool isWifi = false;
@@ -531,8 +559,8 @@ internal sealed class NetworkCard : CardPanel
             isWifi = _selected.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
             glow = InternetReachable() ? NetGlyphs.BlueGlow : NetGlyphs.AmberGlow;
         }
-        _glyphs.WifiGlow = (isWifi && _selected != null) ? glow : null;
-        _glyphs.EthernetGlow = (!isWifi && _selected != null) ? glow : null;
+        _pendWifiGlow = (isWifi && _selected != null) ? glow : null;
+        _pendEthGlow = (!isWifi && _selected != null) ? glow : null;
     }
 
     private void UpdateIpLine()

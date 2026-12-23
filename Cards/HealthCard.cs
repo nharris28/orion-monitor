@@ -10,7 +10,7 @@ namespace HwMonitor;
 /// host writes. All data comes from direct SMART ioctls — nothing is fabricated;
 /// any field the drive doesn't expose is shown honestly as "n/a".
 /// </summary>
-internal sealed class HealthCard : CardPanel
+internal sealed class HealthCard : CardPanel, IFetchable
 {
     private TitleDropdown _picker = null!;
     private Glyph _glyph = null!;
@@ -212,12 +212,24 @@ internal sealed class HealthCard : CardPanel
         UpdateInfo();
     }
 
-    /// <summary>Refreshes every drive's SMART data (each drive's own 30-second cache
-    /// keeps the actual ioctls rare) and re-renders the picker + readout.</summary>
-    public void RefreshHealth()
+    /// <summary>UI-thread entry point (kept for one-shot callers): composes the two-phase
+    /// pipeline. SMART ioctls run in Fetch() on the poll thread; rendering runs in ApplyFetch().</summary>
+    public void RefreshHealth() { Fetch(); ApplyFetch(); }
+
+    /// <summary>Fetch phase — runs on the MainForm poll (background) thread. SMART data
+    /// only; each drive's own 30-second cache keeps the actual ioctls rare. Never touches
+    /// a control.</summary>
+    public void Fetch()
     {
         if (_drives.Count == 0) return;
         foreach (var d in _drives) d.RefreshHealth();
+    }
+
+    /// <summary>Apply phase — UI thread. Re-renders the picker + readout from already
+    /// fetched SMART state (no OS I/O happens here).</summary>
+    public void ApplyFetch()
+    {
+        if (_drives.Count == 0) return;
         _picker.SetItems(BuildItems(), _picker.SelectedIndex);
         UpdateInfo();
     }

@@ -1,21 +1,35 @@
 ; Orion Monitor - Inno Setup installer script
-; Packages the self-contained win-x64 build from D:\Orion Monitor.
+; Packages the self-contained win-x64 build from the installed app dir.
 ; Installs to the per-user LocalAppData (no admin needed to install).
+; All project paths derive from this script's own location (ISPP's SourcePath), so the
+; build is reproducible from any machine that clones the repo. Override any path
+; with /D<Name>=<value> on the ISCC command line if a tree ever moves.
 
 #define MyAppName    "Orion Monitor"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.7"
+  #define MyAppVersion "1.7.8"
 #endif
 #define MyAppPublisher "Orion Watches"
 #define MyAppExeName "OrionMonitor.exe"
 #ifndef MyAppSource
   #define MyAppSource  "D:\Orion Monitor"
 #endif
-#define MyAppProject "D:\AI projects\HwMonitor"
+#ifndef MyAppProject
+  ; SourcePath is the ISPP predefined variable holding the directory of the
+  ; root script file. (Beware: __PATHFILENAME__/__DIR__ are empty for the
+  ; root script itself, so they are NOT usable here.) Predefined variables
+  ; must be used as bare identifiers -- ISPP does not interpolate them
+  ; inside quoted strings.
+  #define MyAppProject SourcePath
+#endif
 ; Official PawnIO sensor driver installer (github.com/namazso/PawnIO.Setup).
 ; Bundled so the setup can offer to install it when missing — without it,
 ; CPU/RAM temperature sensors read as "n/a" on the target machine.
-#define PawnIOInstaller "D:\AI projects\HwMonitor\vendor\PawnIO_setup-2.2.0.exe"
+#ifndef PawnIOInstaller
+  ; Note: {#...} cannot appear inside a quoted literal (no interpolation);
+  ; build the path with ISPP string concatenation instead.
+  #define PawnIOInstaller SourcePath + "\vendor\PawnIO_setup-2.2.0.exe"
+#endif
 
 [Setup]
 ; NOTE: a fixed AppId keeps upgrades/uninstall working across reinstalls.
@@ -28,9 +42,9 @@ DefaultDirName={localappdata}\Orion Monitor
 DefaultGroupName={#MyAppName}
 DisableDirPage=auto
 DisableProgramGroupPage=auto
-OutputDir=D:\AI projects\HwMonitor\installer
+OutputDir={#MyAppProject}\installer
 OutputBaseFilename=OrionMonitorSetup-{#MyAppVersion}
-SetupIconFile=D:\AI projects\HwMonitor\orion.ico
+SetupIconFile={#MyAppProject}\orion.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 WizardStyle=modern

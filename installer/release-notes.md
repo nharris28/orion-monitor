@@ -1,3 +1,13 @@
+## Orion Monitor 1.7.8
+
+**Reliability**
+- Smoother operation on slower systems: drive health (SMART) checks, network adapter detection, and drive usage scans now run in the background instead of on the interface thread — slow USB drives, VPN switches, or flaky network drivers can no longer make the UI hitch.
+- The network card's display (adapter name, link speed, and Wi-Fi/Ethernet glow) now updates in a single consistent step each poll, so labels and graphs can never show mismatched states for a frame.
+- Internal: installer builds no longer depend on one developer machine's paths, and the standing audit checklist was expanded with a threaded-acquisition section.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.8.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.7
 
 **Fixes (multi-system compatibility)**
