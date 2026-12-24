@@ -136,12 +136,14 @@ parsing — and they diverged on hardware with a different topology. New standin
     must agree (title, detail line, divider, strip colors) reads that one field. If two code paths
     compute the same fact, unify them BEFORE adding any feature that depends on it — divergence is not
     a matter of if but of which platform triggers it first.
-17. **Topology heuristics must not assume one vendor/driver's naming or topology.** Sensor-name parsing
-    (`ParseCoreIndex`, `CountFasterTier`) has now been exercised on: HT Intel (12th–14th gen),
-    non-HT Intel (Arrow Lake), and AMD. When touching sensor-name parsing or classification, enumerate
-    all three families in the failure scenarios: per-thread naming, per-core naming, and nameless/sparse
-    sensors. A heuristic that "works" only because key names accidentally collide (P #1 merging with
-    E #1) is fragile by construction.
+17. **Topology heuristics must not assume one vendor/driver's naming or topology.** As of 1.8.0,
+    `CountFasterTier` was removed: P/E cores are now identified only from the driver's own
+    "P-Core"/"E-Core" names, then from thread topology (a core with two threads is a P core) —
+    never from clock speeds. Sensor-name parsing (`ParseCoreIndex`, `IsECoreName`) has been
+    exercised on: HT Intel (12th–14th gen), non-HT Intel (Arrow Lake), and AMD. When touching
+    sensor-name parsing or classification, enumerate all three families in the failure scenarios:
+    per-thread naming, per-core naming, and nameless/sparse sensors. A heuristic that "works"
+    only because key names accidentally collide (P #1 merging with E #1) is fragile by construction.
 18. **Verify the fix on the failing hardware class, not just the passing one.** The divider bug was only
     reproducible on Arrow Lake; QA on 14700K proves the non-regression path but says nothing about
     the fix itself. When a bug is platform-specific, the fix is unverified until the affected platform

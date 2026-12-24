@@ -213,7 +213,7 @@ internal sealed class HealthCard : CardPanel, IFetchable, IDeviceCard
     public void RefreshHealth() { Fetch(); ApplyFetch(); }
 
     /// <summary>Fetch phase — runs on the MainForm poll (background) thread. SMART data
-    /// only; each drive's own 30-second cache keeps the actual ioctls rare. Never touches
+    /// only; each drive's own cache (DriveReads.HealthEvery) keeps the actual ioctls rare. Never touches
     /// a control.</summary>
     public void Fetch()
     {
@@ -223,7 +223,7 @@ internal sealed class HealthCard : CardPanel, IFetchable, IDeviceCard
 
     /// <summary>Apply phase — UI thread. Re-renders the picker + readout from already
     /// fetched SMART state (no OS I/O happens here).</summary>
-    public void ApplyFetch()
+    public void ApplyFetch(int samples = 0)
     {
         if (_drives.Count == 0) return;
         _picker.SetItems(BuildItems(), _picker.SelectedIndex);

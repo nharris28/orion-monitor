@@ -6,7 +6,7 @@ namespace HwMonitor;
 
 /// <summary>
 /// A small dark numeric entry box that matches the <see cref="SegButton"/> look (rounded
-/// border, dark fill). Used for the custom storage graph window length. Accepts digits
+/// border, dark fill). Used for graph lengths and alert limits. Accepts digits
 /// only, commits on Enter or when focus leaves, clamps the result to [Min, Max], and
 /// snaps back to the last valid value if the entry is cleared or is not a number.
 /// </summary>
@@ -40,7 +40,10 @@ internal sealed class WindowInput : Panel
     public int Min { get; set; } = 5;
     public int Max { get; set; } = 300;
 
-    /// <summary>Raised once the user commits a value (Enter or focus loss) with the clamped seconds.</summary>
+    /// <summary>What the number is, for screen readers.</summary>
+    public string Label { set => _box.AccessibleName = value; }
+
+    /// <summary>Raised once the user commits a value (Enter or focus loss) with the clamped number.</summary>
     public event Action<int>? Committed;
 
     /// <summary>
@@ -103,12 +106,12 @@ internal sealed class WindowInput : Panel
         }
     }
 
-    // Keep only digits and at most three of them (the max is 300); the rest is handled by clamping.
+    // Keep only digits, and no more of them than the maximum has; the rest is handled by clamping.
     private void FilterDigits()
     {
         char[] chars = _box.Text.ToCharArray();
-        int n = 0;
-        for (int i = 0; i < chars.Length && n < 3; i++)
+        int n = 0, most = Max.ToString().Length;
+        for (int i = 0; i < chars.Length && n < most; i++)
             if (char.IsDigit(chars[i])) chars[n++] = chars[i];
         string t = new string(chars, 0, n);
         if (t != _box.Text)
@@ -149,9 +152,8 @@ internal sealed class WindowInput : Panel
         if (_box == null) return;   // OnSizeChanged can fire during construction, before _box exists
         float v = _scale;
         int inset = Math.Max(4, (int)Math.Round(6 * v));
-        int boxH = Math.Max(18, (int)Math.Round(24 * v));
-        _box.Size = new Size(Math.Max(20, Width - inset * 2), boxH);
-        _box.Location = new Point(inset, (Height - boxH) / 2);
+        _box.Width = Math.Max(20, Width - inset * 2); // its height always follows its font
+        _box.Location = new Point(inset, (Height - _box.Height) / 2);
     }
 
     protected override void OnPaint(PaintEventArgs e)

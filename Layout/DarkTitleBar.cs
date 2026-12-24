@@ -12,6 +12,16 @@ internal static class DarkTitleBar
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string app, string? idList);
+
+    /// <summary>Same idea for a scrolling panel: dark scroll bars.</summary>
+    internal static void DarkScrollBars(Control control)
+    {
+        try { SetWindowTheme(control.Handle, "DarkMode_Explorer", null); }
+        catch { /* cosmetic only */ }
+    }
+
     internal static void Apply(Form form)
     {
         try

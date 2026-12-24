@@ -14,6 +14,10 @@ internal interface IFetchable
     /// <summary>Background phase: pure data acquisition, no control mutation.</summary>
     void Fetch();
 
-    /// <summary>UI phase: paint pre-fetched values only.</summary>
-    void ApplyFetch();
+    /// <summary>UI phase: paint pre-fetched values only. <paramref name="samples"/> is how many
+    /// one-second graph samples the reading stands for; 0 repaints without recording.</summary>
+    void ApplyFetch(int samples = 0);
+
+    /// <summary>True when the card must keep fetching while hidden, to keep its graph going.</summary>
+    bool HasHistory => false;
 }

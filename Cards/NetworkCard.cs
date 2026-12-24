@@ -69,12 +69,9 @@ internal sealed class NetworkCard : CardPanel, IFetchable
     private int _legendGap = 6;
     private readonly ToolTip _tip = new() { AutomaticDelay = 300 };
 
-    private readonly Dictionary<string, (long rx, long tx, long tick)> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly NetworkSampler _net = new();
     private readonly Dictionary<string, long> _speedCache = new(StringComparer.OrdinalIgnoreCase);
-    private NetworkInterface? _selected;
-    private long _lastScan;
-    private double _dl, _ul;
-    private bool _havePrev;
+    private string _shownId = "";
     private string _ipText = "–";
     private bool _demo;
 
@@ -409,9 +406,7 @@ internal sealed class NetworkCard : CardPanel, IFetchable
     // ---- live data ----
 
     /// <summary>UI-thread entry point (kept for one-shot callers): composes the two-phase
-    /// pipeline. Adapter enumeration is throttled to ~2 s (GetAllNetworkInterfaces is
-    /// comparatively expensive); byte counters are read every tick and turned into rates
-    /// from the previous sample.</summary>
+    /// pipeline.</summary>
     public void RefreshNet() { Fetch(); ApplyFetch(); }
 
     // ---- Two-phase split (audit #2: UI-thread I/O) ----------------------------------
@@ -430,17 +425,25 @@ internal sealed class NetworkCard : CardPanel, IFetchable
     public void Fetch()
     {
         if (_demo) return;
-        long now = Environment.TickCount64;
-        if (now - _lastScan >= 2000)
+        bool rescanned = _net.Sample();
+        var sel = _net.Selected;
+        if (!string.Equals(sel?.Id ?? "", _shownId, StringComparison.OrdinalIgnoreCase))
         {
-            _lastScan = now;
-            ScanFetch();
+            _shownId = sel?.Id ?? "";
+            _ipText = ResolveIpText(sel);
+            _pendingTitle = !string.IsNullOrWhiteSpace(sel?.Name) ? sel.Name : "No network";
+            _selChanged = true;
         }
-        SampleFetch(now);
+        // The glow refreshes on every scan, not just on a change: the connection can come and
+        // go while the adapter stays the same. The reachability probe throttles itself.
+        if (rescanned) GlowFetch();
+        _pendLinkSp = sel != null ? LinkSpeed(sel) : 0;
     }
 
+    public bool HasHistory => true;
+
     /// <summary>Apply phase — UI thread. Paints only pre-fetched values.</summary>
-    public void ApplyFetch()
+    public void ApplyFetch(int samples = 0)
     {
         if (_demo) return;
         if (_selChanged)
@@ -453,10 +456,10 @@ internal sealed class NetworkCard : CardPanel, IFetchable
         }
         _glyphs.WifiGlow = _pendWifiGlow;
         _glyphs.EthernetGlow = _pendEthGlow;
-        if (_havePrev)
+        if (_net.HasRates)
         {
-            SetRatesText(RateFmt.Rate(_dl), RateFmt.Rate(_ul));
-            _graph.Push((float)_dl, (float)_ul);
+            SetRatesText(RateFmt.Rate(_net.Download), RateFmt.Rate(_net.Upload));
+            _graph.Push((float)_net.Download, (float)_net.Upload, samples);
         }
         else
         {
@@ -471,120 +474,13 @@ internal sealed class NetworkCard : CardPanel, IFetchable
         AlignRatesGlyphs();
     }
 
-    private void ScanFetch()
-    {
-        NetworkInterface? best = null;
-        bool bestHasGateway = false;
-        long bestBytes = -1;
-        bool enumFailed = false;
-        var liveIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-                if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                liveIds.Add(ni.Id);
-                bool hasGw = false;
-                long bytes = 0;
-                try
-                {
-                    hasGw = ni.GetIPProperties().GatewayAddresses.Count > 0;
-                    var st = ni.GetIPv4Statistics();
-                    bytes = st.BytesReceived + st.BytesSent;
-                }
-                catch { /* an adapter that throws on query simply loses the selection vote */ }
-                if (best == null || (hasGw && !bestHasGateway) || (hasGw == bestHasGateway && bytes > bestBytes))
-                {
-                    best = ni; bestHasGateway = hasGw; bestBytes = bytes;
-                }
-            }
-        }
-        catch { enumFailed = true; }
-
-        if (enumFailed)
-        {
-            // Enumeration itself threw: leave the previous selection, byte-counter
-            // history and graph untouched (the old comment claimed this but execution
-            // fell through and cleared everything). Only the glow probe still runs.
-            // A successful scan that finds NO adapters is a different state and is
-            // handled by the normal compare/cleanup path below.
-            GlowFetch();
-            return;
-        }
-
-        // Compare adapters by Id, NOT by object reference: .NET builds brand-new
-        // NetworkInterface objects on every GetAllNetworkInterfaces() call, so a
-        // reference check always reports "changed" and was clearing the graph every
-        // 2 s (the visible flash-on/off). Id is stable for the same physical adapter.
-        if (!string.Equals(best?.Id ?? "", _selected?.Id ?? "", StringComparison.OrdinalIgnoreCase))
-        {
-            _selected = best;
-            _havePrev = false;
-            _dl = _ul = 0;
-            _ipText = ResolveIpText(best);
-            _selChanged = true;
-            _pendingTitle = best != null && !string.IsNullOrWhiteSpace(best.Name) ? best.Name : "No network";
-        }
-        // Drop byte-counter history for adapters that disappeared (VPN connect/disconnect churn).
-        foreach (var key in _seen.Keys.ToList())
-            if (!liveIds.Contains(key)) _seen.Remove(key);
-
-        // Glow refresh runs on EVERY scan (independent of adapter changes): the
-        // reachability probe throttles itself internally, and the blue/amber state
-        // can flip while the selected adapter stays the same.
-        GlowFetch();
-    }
-
-    private void SampleFetch(long now)
-    {
-        var sel = _selected;
-        if (sel == null)
-        {
-            _pendLinkSp = 0;
-            return;
-        }
-
-        long rx = -1, tx = -1;
-        try
-        {
-            var st = sel.GetIPv4Statistics();
-            rx = st.BytesReceived;
-            tx = st.BytesSent;
-        }
-        catch { /* counter unavailable this tick — keep the previous reading */ }
-
-        if (rx >= 0 && tx >= 0)
-        {
-            if (_seen.TryGetValue(sel.Id, out var prev))
-            {
-                double dt = Math.Max(0.25, (now - prev.tick) / 1000.0);
-                _dl = Math.Max(0, rx - prev.rx) / dt;
-                _ul = Math.Max(0, tx - prev.tx) / dt;
-                _havePrev = true;
-            }
-            else
-            {
-                _dl = _ul = 0;
-                _havePrev = false;
-            }
-            _seen[sel.Id] = (rx, tx, now);
-        }
-
-        _pendLinkSp = LinkSpeed(sel);
-    }
-
     private void GlowFetch()
     {
-        Color? glow = null;
-        bool isWifi = false;
-        if (_selected != null)
-        {
-            isWifi = _selected.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
-            glow = InternetReachable() ? NetGlyphs.BlueGlow : NetGlyphs.AmberGlow;
-        }
-        _pendWifiGlow = (isWifi && _selected != null) ? glow : null;
-        _pendEthGlow = (!isWifi && _selected != null) ? glow : null;
+        var sel = _net.Selected;
+        Color? glow = sel is null ? null : InternetReachable() ? NetGlyphs.BlueGlow : NetGlyphs.AmberGlow;
+        bool isWifi = sel?.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
+        _pendWifiGlow = isWifi ? glow : null;
+        _pendEthGlow = isWifi ? null : glow;
     }
 
     private void UpdateIpLine()

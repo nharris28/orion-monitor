@@ -181,7 +181,38 @@ internal sealed class GearButton : PressableControl
 }
 
 /// <summary>
-/// A small circled "?" button in the header bar, just left of the settings gear.
+/// The header's record button: the usual ring-and-dot symbol, red while a session is being
+/// recorded (by hand or automatically).
+/// </summary>
+internal sealed class RecordButton : PressableControl
+{
+    private bool _recording;
+
+    public RecordButton(Action onClick) : base("Record a session", new Size(UiLayout.IconBtn, UiLayout.IconBtn), onClick) { }
+
+    internal void SetRecording(bool on)
+    {
+        if (_recording == on) return;
+        _recording = on;
+        AccessibleName = on ? "Stop recording" : "Record a session";
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        PaintChip(g, Theme.Bg);
+
+        float s = Math.Min(Width, Height) / 16f;
+        Color ink = _recording ? Theme.Danger : Hovered ? Theme.Hi : Theme.Md;
+        float ring = 5.2f * s, dot = 2.5f * s; // same ring as the "?" beside it
+        g.DrawEllipse(Gfx.RoundPen(ink, 1.4f * s), 8f * s - ring, 8f * s - ring, 2 * ring, 2 * ring);
+        g.FillEllipse(Gfx.Brush(ink), 8f * s - dot, 8f * s - dot, 2 * dot, 2 * dot);
+    }
+}
+
+/// <summary>
+/// A small circled "?" button in the header bar, left of the record button.
 /// Clicking it toggles global help mode: while help mode is on, every card element
 /// with a registered description shows a hover tooltip (see <see cref="HelpTips"/>).
 /// The glyph stays lit while help mode is active — the same lit/idle language as the

@@ -1,3 +1,19 @@
+## Orion Monitor 1.8.0
+
+**New**
+- Alerts: get a Windows notification when a reading such as temperature, usage, power or disk and network speed stays past your limit for a time you choose. Set them up in Settings → Alerts.
+- Session reports: press the new record button in the top bar, then stop to see averages, peaks, estimated energy use, alerts and graphs. Save it as a PDF, or record every session automatically.
+- Update Speed: Orion now slows down on battery to save power, or you can choose a fixed speed.
+
+**Fixes & polish**
+- More accurate readings: the GPU hot spot no longer shows the memory temperature, RAM usage no longer includes virtual memory, and AMD, Intel Arc and older CPUs are read more reliably.
+- Lighter in the background: cards stop redrawing while the window is hidden, and drive health and temperature are read every 10 seconds instead of every second.
+- "Start Minimized to Tray" now really starts hidden.
+- Settings text no longer clips when your monitors use different scaling.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.8.0.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.9
 
 **Fixes & polish**

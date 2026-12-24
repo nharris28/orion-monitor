@@ -17,15 +17,26 @@ public sealed partial class MainForm
     // Converts a Celsius reading to the active unit. Display-only; sensors are always read in °C.
     internal static string TempStr(double celsius)
     {
-        double v; string suf;
-        switch (_tempUnit)
-        {
-            case TempUnit.F: v = celsius * 9.0 / 5.0 + 32.0; suf = "°"; break;
-            case TempUnit.K: v = celsius + 273.15;           suf = " K"; break;
-            default:         v = celsius;                     suf = "°"; break;
-        }
-        return $"{(int)Math.Round(v)}{suf}";
+        string suf = _tempUnit == TempUnit.K ? " K" : "°";
+        return $"{(int)Math.Round(ToTempUnit(celsius))}{suf}";
     }
+
+    internal static double ToTempUnit(double celsius) => _tempUnit switch
+    {
+        TempUnit.F => celsius * 9.0 / 5.0 + 32.0,
+        TempUnit.K => celsius + 273.15,
+        _ => celsius
+    };
+
+    internal static double FromTempUnit(double shown) => _tempUnit switch
+    {
+        TempUnit.F => (shown - 32.0) * 5.0 / 9.0,
+        TempUnit.K => shown - 273.15,
+        _ => shown
+    };
+
+    /// <summary>The unit spelled out ("°C", "°F", "K"), for places where a bare "°" is ambiguous.</summary>
+    internal static string TempSuffix => _tempUnit == TempUnit.K ? "K" : "°" + _tempUnit;
 
     /// <summary>The widest reading the current unit normally shows. Layout reserves this
     /// width, so nothing beside a temperature moves as its digits change.</summary>
@@ -37,7 +48,7 @@ public sealed partial class MainForm
 
 
 
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = Pace.FullSec * 1000 };
     private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = Motion.FrameMs };
     private readonly System.Diagnostics.Stopwatch _animClock = new();
     private Computer? _computer;
@@ -66,6 +77,10 @@ public sealed partial class MainForm
     // handle set is reopened (driver update / undock can leave it dead) so refresh resumes
     // automatically instead of silently stopping.
     private int _consecutiveFailures;
+
+    // False while the window is in the tray or minimised: cards nobody can see aren't redrawn.
+    private volatile bool _cardsShown;
+    private readonly SampleClock _sampleClock = new();
 
     private Snapshot _lastSnap;
     private bool _hasSnap;
@@ -137,6 +152,7 @@ public sealed partial class MainForm
                 RebuildFetchTargets(); // so the very first tick already fetches for live cards (no dash flash)
                 OnTick(this, EventArgs.Empty);
                 if (!_pollSuspended) _timer.Start();
+                SessionsAtStartup();
             });
         }
         catch { /* form is closing */ }
@@ -147,7 +163,7 @@ public sealed partial class MainForm
     {
         var hw = _computer!.Hardware;
         string cpu = CleanChipName(hw.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu)?.Name);
-        string gpu = CleanChipName(hw.FirstOrDefault(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)?.Name);
+        string gpu = CleanChipName(hw.FirstOrDefault(GpuSelector.IsGpu)?.Name);
         string ram = RamName();
         foreach (var ce in FindCards("cpu"))
             if (ce.Title != null) ce.Title.Text = Settings.Get("cpu") is { Length: > 0 } cpuR ? cpuR : cpu;
@@ -200,8 +216,26 @@ public sealed partial class MainForm
         catch { return "ram"; }
     }
 
+    /// <summary>Sets how often the sensors are read, from the setting and the power source.
+    /// Checked on every tick, so plugging in or unplugging takes effect by itself.</summary>
+    private void ApplyPace()
+    {
+        int ms = Pace.Seconds(Settings.GetUpdateSpeed(), Pace.OnBattery) * 1000;
+        if (_timer.Interval != ms) _timer.Interval = ms;
+    }
+
+    /// <summary>Catches the cards up as soon as the window can be seen again.</summary>
+    private void UpdateCardsShown()
+    {
+        bool shown = Visible && WindowState != FormWindowState.Minimized;
+        if (shown == _cardsShown) return;
+        _cardsShown = shown;
+        if (shown && _hasSnap) Apply(_lastSnap);
+    }
+
     private void OnTick(object? sender, EventArgs e)
     {
+        ApplyPace();
         if (_busy || _computer is null || _shuttingDown) return;
         _busy = true;
         var computer = _computer;
@@ -209,6 +243,7 @@ public sealed partial class MainForm
         {
             bool ok = true;
             Snapshot snap = default;
+            List<string> alerts = new();
             try
             {
                 // Refresh only the hardware we actually display. The Computer object is
@@ -216,13 +251,17 @@ public sealed partial class MainForm
                 // stray extra type never triggers a costly native/WMI update on every tick.
                 foreach (var h in computer.Hardware)
                 {
-                    if (h.HardwareType is HardwareType.Cpu
-                        or HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel
+                    if (GpuSelector.IsGpu(h) || h.HardwareType is HardwareType.Cpu
                         or HardwareType.Memory
                         or HardwareType.Storage
                         or HardwareType.Motherboard)
                     {
-                        try { h.Update(); } catch { }
+                        try
+                        {
+                            if (h.HardwareType == HardwareType.Storage) DriveReads.Update(h);
+                            else h.Update();
+                        }
+                        catch { }
                     }
                 }
                 snap = Gather(computer);
@@ -231,6 +270,7 @@ public sealed partial class MainForm
                 // here, on this background thread. The UI callback below only paints values
                 // that Fetch() already gathered.
                 if (ok) FetchCards();
+                alerts = CheckMetrics(computer, snap);
             }
             catch (Exception ex)
             {
@@ -255,8 +295,17 @@ public sealed partial class MainForm
                     // Apply and status are guarded independently so one failure can't freeze the
                     // refresh, and _busy is ALWAYS reset -- otherwise a single throw would make
                     // every later tick early-return and the readouts would appear stuck.
-                    try { if (ok) Apply(snap); } catch (Exception ex) { ErrLog("apply", ex); }
+                    try
+                    {
+                        if (ok)
+                        {
+                            Apply(snap);
+                            if (_recordLog) WriteSensorLine(snap);
+                        }
+                    }
+                    catch (Exception ex) { ErrLog("apply", ex); }
                     try { SetStatus(ok ? null : StatusUpdateFailed); } catch { }
+                    if (alerts.Count > 0) Notify(alerts.Count == 1 ? "Orion Monitor alert" : $"{alerts.Count} Orion Monitor alerts", string.Join("\n", alerts));
                     _busy = false;
                 });
             }
@@ -289,6 +338,7 @@ public sealed partial class MainForm
         lock (_fetchGate) targets = _fetchTargets.ToArray();
         foreach (var t in targets)
         {
+            if (!_cardsShown && !t.HasHistory) continue;
             try { t.Fetch(); }
             catch (Exception ex) { ErrLog("fetch", ex); }
         }
@@ -340,6 +390,7 @@ public sealed partial class MainForm
     public struct Snapshot
     {
         public double CpuTemp, CpuCoreMax, CpuCoreAvg, CpuVolt, CpuPower, CpuLoad;
+        public bool CpuPerChiplet; // max and average are per chiplet: this CPU has no per-core temperatures
         public double RamTempMax, RamLoad;
         // Used/total physical GB from the OS (GlobalMemoryStatusEx) — generation-agnostic,
         // identical source on DDR4 and DDR5 systems.
@@ -367,10 +418,6 @@ public sealed partial class MainForm
     private float[] _coreClocksMHz = new float[64];
     private int[] _clockKeys = new int[64];
     private int _clockCount;
-    // Hybrid tier fallback state (see CountFasterTier). Latched high-water mark so the
-    // divider never flickers on/off while P-cores idle down to E-core clocks.
-    private int _peTierLatched;
-    private float[] _clockTierScratch = new float[64];
 
     /// <summary>Parses the per-core index out of a sensor name like "Core #0",
     /// "Thread #12" or "Core 3" (case-insensitive). Returns -1 when the name carries
@@ -426,34 +473,6 @@ public sealed partial class MainForm
         for (int i = 0; i < p; i++) pSum += clocks[i];
         for (int i = p; i < count; i++) eSum += clocks[i];
         return (p > 0 ? pSum / p : 0, count > p ? eSum / (count - p) : 0);
-    }
-
-    /// <summary>Minimum relative clock ratio between the faster and slower tiers for a
-    /// non-hyper-threaded hybrid to be called hybrid. Real P/E boost ratios run well above
-    /// this under load; per-core spread within a tier and asymmetric AMD CCDs stay below it.</summary>
-    private const float HybridTierRatio = 1.08f;
-
-    /// <summary>Hybrid classification for CPUs where the topology rule in SummarizeCores
-    /// can't help — non-hyper-threaded hybrids (e.g. Intel Arrow Lake) expose exactly one
-    /// sensor per core, so no key group ever reaches two samples. P-cores are always the
-    /// faster tier, so we sort the per-core clocks and look for the relative jump between
-    /// tiers. clockVals: per-core max clocks, ascending by value; both tiers must have at
-    /// least two cores (guards against single-core-boost transients). Returns the count of
-    /// faster (P) cores, or 0 when no clear tier gap exists — e.g. at idle, when every core
-    /// sits at the same clock. Callers latch the high-water mark of this result.</summary>
-    internal static int CountFasterTier(float[] clockVals, int count)
-    {
-        if (count < 4) return 0;
-        int best = 0;
-        float bestRatio = HybridTierRatio;
-        for (int b = 2; b <= count - 2; b++)
-        {
-            float lo = clockVals[b - 1], hi = clockVals[b];
-            if (lo <= 0f || hi <= lo) continue;
-            float ratio = hi / lo;
-            if (ratio > bestRatio) { bestRatio = ratio; best = b; }
-        }
-        return best == 0 ? 0 : count - best;
     }
 
     private void AddCoreSample(int key, float value)
@@ -517,6 +536,9 @@ public sealed partial class MainForm
         return (write, threaded, max, sum / write);
     }
 
+    private const int BoardMaxTries = 10;
+    private int _boardTries;
+
     private Snapshot Gather(Computer computer)
     {
         var s = new Snapshot();
@@ -530,64 +552,16 @@ public sealed partial class MainForm
 
         var cpu = computer.Hardware.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
         if (cpu != null)
-            foreach (var sensor in cpu.Sensors)
-            {
-                float v = sensor.Value ?? 0f;
-                string n = sensor.Name ?? "";
-                switch (sensor.SensorType)
-                {
-                    case SensorType.Temperature:
-                        if (n.Contains("Distance")) break;
-                        if (n.Contains("Package") || n.Contains("Tdie") || n.Contains("Die"))
-                        {
-                            // Main readout = package temperature (the CPU as a whole).
-                            s.CpuTemp = Math.Max(s.CpuTemp, v);
-                        }
-                        else if (n.Contains("Core"))
-                        {
-                            // "core avg" is the driver's average-across-cores reading — a
-                            // distinct, lower value than the peak. Captured on its own so it
-                            // does not pollute the max.
-                            if (n.Contains("Average") || n.Contains("Avg"))
-                            {
-                                if (s.CpuCoreAvg <= 0) s.CpuCoreAvg = v;
-                            }
-                            else
-                            {
-                                // "core max" = the hottest individual core (or the driver's
-                                // "Core Max" aggregate) — distinct from the package reading.
-                                s.CpuCoreMax = Math.Max(s.CpuCoreMax, v);
-                            }
-                        }
-                        break;
-                    case SensorType.Power:
-                        if (n.Contains("Total") || n.Contains("Package") || n.Contains("CPU"))
-                            s.CpuPower = Math.Max(s.CpuPower, v);
-                        break;
-                    case SensorType.Load:
-                        // Per-core / per-thread loads feed the CPU Core & Clock card's
-                        // strip; aggregate "Load" still fills the overall CpuLoad.
-                        int ci = CoreKey(n);
-                        if (ci >= 0) { AddCoreSample(ci, v); break; }
-                        if (n.Contains("Core") || n.Contains("Thread") || n.Contains("Package")) break;
-                        // First matching sensor wins — typically the one simply named "Load".
-                        if (s.CpuLoad <= 0) s.CpuLoad = v;
-                        break;
-                    case SensorType.Clock:
-                        // Only per-core named clocks feed the card; "Bus Speed" and
-                        // other aggregates are excluded (CoreKey rejects them).
-                        int ki = CoreKey(n);
-                        if (ki >= 0) AddClockSample(ki, v);
-                        break;
-                    case SensorType.Voltage:
-                        s.CpuVolt = Math.Max(s.CpuVolt, v);
-                        break;
-                }
-            }
-
-        // Some CPUs expose no package sensor; fall back to the hottest core so the
-        // main readout is never blank when we do have temperature data.
-        if (s.CpuTemp <= 0) s.CpuTemp = s.CpuCoreMax;
+        {
+            var sensors = SensorValue.Of(cpu).ToList();
+            var r = CpuReading.From(sensors);
+            (s.CpuTemp, s.CpuCoreMax, s.CpuCoreAvg, s.CpuPerChiplet) = (r.Temp, r.Hottest, r.Average, r.PerChiplet);
+            (s.CpuVolt, s.CpuPower, s.CpuLoad) = (r.Volts, r.Watts, r.Load);
+            // Per-core and per-thread values feed the CPU cores card. CoreKey rejects totals.
+            foreach (var x in sensors)
+                if (x.Type == SensorType.Load) AddCoreSample(CoreKey(x.Name), x.Value);
+                else if (x.Type == SensorType.Clock) AddClockSample(CoreKey(x.Name), x.Value);
+        }
 
         // ---- Per-core summary for the CPU Core & Clock card --------------------------
         var (cd, cp, _, _) = SummarizeCores(_coreKeys, _coreLoads, _coreCount);
@@ -600,20 +574,11 @@ public sealed partial class MainForm
 
         // One authoritative hybrid split for every element on the card: the strip divider,
         // the "8P + 12E" title and the P/E GHz line all read these same numbers. Best signal
-        // first: the driver's own "P-Core"/"E-Core" names; then topology (a core with two
-        // threads is a P-core, correct on Raptor Lake and older); then, for hybrids that offer
-        // neither, clock magnitude via CountFasterTier, latched at its high-water mark.
+        // first: the driver's own "P-Core"/"E-Core" names; then topology (a core with two threads
+        // among cores with one is a P-core). Never guessed from clock speeds: cores of an
+        // ordinary CPU also run at different speeds.
         int hybridP = NamedPCores(_clockKeys, kd);
         if (hybridP == 0) hybridP = cp;
-        if (hybridP == 0 && kd > 0)
-        {
-            if (kd > _clockTierScratch.Length) Array.Resize(ref _clockTierScratch, kd);
-            Array.Copy(_coreClocksMHz, _clockTierScratch, kd);
-            Array.Sort(_clockTierScratch, 0, kd);
-            int tier = CountFasterTier(_clockTierScratch, kd);
-            if (tier > _peTierLatched) _peTierLatched = tier;
-            hybridP = _peTierLatched;
-        }
         if (hybridP > cd) hybridP = cd;
         s.CoresHybrid = hybridP > 0 && hybridP < cd;
         s.CoreHybridP = s.CoresHybrid ? hybridP : 0;
@@ -651,8 +616,8 @@ public sealed partial class MainForm
                         if (v > 0)
                             memTemps.Add(($"{rmi}\u0001{rsi}\u0001{sensor.Name ?? ""}", sensor.Name ?? "", v));
                         break;
-                    case SensorType.Load:
-                        s.RamLoad = Math.Max(s.RamLoad, v);
+                    case SensorType.Load when !(mem.Name ?? "").Contains("Virtual"): // physical memory only
+                        s.RamLoad = v;
                         break;
                 }
                 rsi++;
@@ -663,7 +628,10 @@ public sealed partial class MainForm
         // Used/total physical memory comes from the OS, not sensors — works everywhere,
         // including boards (e.g. older AMD + DDR4) with no usable DRAM temperature sensor.
         if (SysMemory.TryGet(out double memUsed, out double memTotal))
-        { s.RamUsedGb = memUsed; s.RamTotalGb = memTotal; }
+        {
+            (s.RamUsedGb, s.RamTotalGb) = (memUsed, memTotal);
+            s.RamLoad = memUsed / memTotal * 100; // the same numbers the card prints, so ring and text agree
+        }
         // Per-slot RAM population map (SMBIOS Type 17 via LHM — the same table the
         // card title summarises). Static firmware data; the widget ignores identical
         // models, so re-reading each tick costs only the array walk. Guarded: SMBIOS
@@ -672,30 +640,19 @@ public sealed partial class MainForm
         try { s.RamDimms = RamSlots.FromMemoryDevices(computer.SMBios?.MemoryDevices); }
         catch (Exception ex) { s.RamDimms = null; ErrLog("smbios-memory-devices", ex); }
 
-        // ---- Motherboard fallback (cross-platform robustness) -------------------
-        // AMD Ryzen boards -- and many others -- publish the CPU package temperature
-        // only through the motherboard's Super I/O chip, not via the CPU object; and
-        // some boards report a DRAM/memory-area temperature there. These readings are
-        // used ONLY as a fallback, so a genuine CPU or memory reading always wins.
-        foreach (var mb in computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard))
+        // ---- Motherboard fallback -----------------------------------------------
+        // Some CPUs and most memory have no temperature sensor of their own, but the board may
+        // measure them. Used only as a fallback, so a genuine reading always wins, and given
+        // up on when the board can't fill the gap, so its chips aren't read for nothing.
+        if ((s.CpuTemp <= 0 || s.RamTempMax <= 0) && _boardTries < BoardMaxTries)
         {
-            foreach (var sensor in mb.Sensors)
-            {
-                if (sensor.SensorType != SensorType.Temperature) continue;
-                float v = sensor.Value ?? 0f;
-                if (v <= 0) continue;
-                string n = (sensor.Name ?? "").ToLowerInvariant();
-                if (s.CpuTemp <= 0 &&
-                    (n.Contains("cpu") || n.Contains("package") || n.Contains("tdie") || n.Contains("tcase")))
-                {
-                    s.CpuTemp = v;
-                }
-                if (s.RamTempMax <= 0 &&
-                    (n.Contains("dram") || n.Contains("memory") || n.Contains("dimm")))
-                {
-                    s.RamTempMax = v;
-                }
-            }
+            BoardReading board = default;
+            try { board = BoardReading.Of(computer.Hardware); }
+            catch (Exception ex) { ErrLog("motherboard", ex); }
+            bool helped = (s.CpuTemp <= 0 && board.CpuTemp > 0) || (s.RamTempMax <= 0 && board.RamTemp > 0);
+            if (s.CpuTemp <= 0) s.CpuTemp = board.CpuTemp;
+            if (s.RamTempMax <= 0) s.RamTempMax = board.RamTemp;
+            _boardTries = helped ? 0 : _boardTries + 1;
         }
 
         // ---- Super I/O CPU-temperature fallback (Nuvoton NCT6796D family) --------
@@ -774,14 +731,43 @@ public sealed partial class MainForm
     {
         _lastSnap = s;
         _hasSnap = true;
+        bool shown = _cardsShown || _pollSuspended;
+        if (shown) ShowReadings(s);
 
+        // Cards with a graph keep recording while hidden, so nothing is missing afterwards.
+        // Each card's OS queries already ran on the poll thread (Fetch); here they only paint.
+        int samples = _sampleClock.Due(Environment.TickCount64 / 1000.0);
+        foreach (var pw in FindCardPanels<PowerCard>("power")) pw.Update(s, samples);
+        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.ApplyFetch(samples);
+        foreach (var n in FindCardPanels<NetworkCard>("net")) n.ApplyFetch(samples);
+        RebuildFetchTargets(); // control tree may have changed (card add/remove); UI thread only
+
+        // Mirror the live temps into the system-tray icons (only re-render when the
+        // displayed reading actually changes, so this stays cheap).
+        _cpuTray?.Update(s.CpuTemp);
+        _gpuTray?.Update(FindCardPanels<GpuSelector>("gpu").FirstOrDefault()?.MainTemp ?? 0);
+
+        // Kick the animation timer so bars/rings smoothly transition to new values.
+        // A running animation simply continues toward the new values: restarting the timer
+        // here would drop a frame every second.
+        if (shown && !_animTimer.Enabled)
+        {
+            _animClock.Restart();
+            _animTimer.Start();
+        }
+    }
+
+    /// <summary>Paints the cards that only show the latest reading.</summary>
+    private void ShowReadings(Snapshot s)
+    {
         foreach (var ce in FindCards("cpu"))
         {
             ce.Big!.Text = s.CpuTemp > 0 ? TempStr(s.CpuTemp) : "–";
             // Three single-line, right-aligned labels — one metric per line so nothing can
             // clip: core max (peak), core avg (mean of all cores), then volts/watts.
-            ce.Sub1!.Text = s.CpuCoreMax > 0 ? $"core max   {TempStr(s.CpuCoreMax)}" : "core max   –";
-            ce.Sub2!.Text = s.CpuCoreAvg > 0 ? $"core avg   {TempStr(s.CpuCoreAvg)}" : "";
+            string part = s.CpuPerChiplet ? "ccd" : "core";
+            ce.Sub1!.Text = $"{part} max   {(s.CpuCoreMax > 0 ? TempStr(s.CpuCoreMax) : "–")}";
+            ce.Sub2!.Text = s.CpuCoreAvg > 0 ? $"{part} avg   {TempStr(s.CpuCoreAvg)}" : "";
             ce.Sub3!.Text = Metrics(s.CpuVolt, s.CpuPower);
             ce.Bar!.Value = TempBarValue(s.CpuTemp, 100);
             ce.Ring!.Value = Percent.ToFraction(s.CpuLoad);
@@ -805,37 +791,10 @@ public sealed partial class MainForm
             PlaceCardRing(re);
         }
 
-        // Live device pickers (GPU + drives) read the selected hardware's sensors directly,
-        // so refresh them here on every tick to keep the big readouts, detail lines, and
-        // list labels current.
-        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps(); // pure LHM sensor reads — no OS I/O
-        foreach (var pw in FindCardPanels<PowerCard>("power")) pw.Update(s);
-        // Audit #2: these three used to run their OS queries (DriveInfo volume scans, SMART
-        // ioctls, adapter enumeration) on the UI thread inside the Refresh* calls. Their
-        // Fetch() half now runs on the poll thread (see OnTick); here we only paint.
-        foreach (var d in FindCardPanels<DriveSelector>("storage")) d.ApplyFetch();
+        // The GPU card reads the selected device's sensors directly (no OS I/O).
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
         foreach (var hc in FindCardPanels<HealthCard>("health")) hc.ApplyFetch();
-        foreach (var n in FindCardPanels<NetworkCard>("net")) n.ApplyFetch();
         foreach (var cc in FindCardPanels<CpuCoreCard>("cpucore")) cc.UpdateCores(s);
-        RebuildFetchTargets(); // control tree may have changed (card add/remove); UI thread only
-
-        // Mirror the live temps into the system-tray icons (only re-render when the
-        // displayed reading actually changes, so this stays cheap).
-        _cpuTray?.Update(s.CpuTemp);
-        double gpuTrayTemp = 0;
-        foreach (var g in FindCardPanels<GpuSelector>("gpu")) { gpuTrayTemp = g.LastMainTemp; break; }
-        _gpuTray?.Update(gpuTrayTemp);
-
-        if (_recordLog) WriteSensorLine(s);
-
-        // Kick the animation timer so bars/rings smoothly transition to new values.
-        // A running animation simply continues toward the new values: restarting the timer
-        // here would drop a frame every second.
-        if (!_animTimer.Enabled)
-        {
-            _animClock.Restart();
-            _animTimer.Start();
-        }
     }
 
     /// <summary>Moves every animated control on by the time since the last frame. Stops when all settle.</summary>
@@ -851,7 +810,7 @@ public sealed partial class MainForm
             any |= entry.Strip?.Animate(dt) ?? false;
             any |= entry.Slots?.Animate(dt) ?? false;
         }
-        if (!any) _animTimer.Stop();
+        if (!any || !_cardsShown) _animTimer.Stop();
     }
 
     // Builds a HWMonitor-style metric line (e.g. "0.92 V  ·  36 W"),

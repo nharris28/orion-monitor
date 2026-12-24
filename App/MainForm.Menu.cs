@@ -403,7 +403,7 @@ public sealed partial class MainForm
 
     // A compact, on-theme inline editor anchored just below the title.
     // Enter commits, Esc cancels, clicking away commits if the text changed.
-    private string? RenamePrompt(Control anchor, string current)
+    internal string? RenamePrompt(Control anchor, string current, bool above = false, bool allowEmpty = false)
     {
         string? result = null;
         bool decided = false;
@@ -430,7 +430,7 @@ public sealed partial class MainForm
         };
         border.Controls.Add(box);
         form.Controls.Add(border);
-        form.Location = anchor.PointToScreen(new Point(0, anchor.Height + 3));
+        form.Location = anchor.PointToScreen(new Point(0, above ? -form.Height - 3 : anchor.Height + 3));
 
         Action<bool> finish = commit =>
         {
@@ -439,7 +439,7 @@ public sealed partial class MainForm
             if (commit)
             {
                 string t = box.Text.Trim();
-                result = (!string.IsNullOrWhiteSpace(t) && t != current.Trim()) ? t : null;
+                result = ((allowEmpty || t.Length > 0) && t != current.Trim()) ? t : null;
             }
             form.Close();
         };
@@ -451,7 +451,7 @@ public sealed partial class MainForm
         };
 
         form.Shown += (s, e) => { box.Focus(); box.SelectAll(); };
-        form.ShowDialog(this);
+        form.ShowDialog(anchor.FindForm() ?? this);
         return result;
     }
 }

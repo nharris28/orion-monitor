@@ -71,7 +71,7 @@ internal sealed class IoGraph : Control
         _write = new float[_capacity];
     }
 
-    /// <summary>Window length in seconds (== sample count; one sample is pushed per sensor tick).</summary>
+    /// <summary>Window length in seconds (== sample count; one sample per second, see SampleClock).</summary>
     public int WindowSeconds
     {
         get => _capacity;
@@ -101,21 +101,23 @@ internal sealed class IoGraph : Control
         }
     }
 
-    /// <summary>Add one (read, write) sample. Call on the UI thread, once per sensor tick.
+    /// <summary>Add one reading, standing for <paramref name="samples"/> seconds (see SampleClock). UI thread.
     /// Values are exponential-moving-average filtered before they enter the buffer so a
     /// single-tick spike reads as a soft bump rather than a geometric jag.</summary>
-    public void Push(float read, float write)
+    public void Push(float read, float write, int samples = 1)
     {
+        if (samples <= 0) return;
         if (read < 0f) read = 0f;
         if (write < 0f) write = 0f;
-        _readEma = _readEma < 0 ? read : EmaAlpha * read + (1 - EmaAlpha) * _readEma;
-        _writeEma = _writeEma < 0 ? write : EmaAlpha * write + (1 - EmaAlpha) * _writeEma;
-        read = (float)_readEma;
-        write = (float)_writeEma;
-        _read[_head] = read;
-        _write[_head] = write;
-        _head = (_head + 1) % _capacity;
-        if (_count < _capacity) _count++;
+        for (; samples > 0; samples--)
+        {
+            _readEma = _readEma < 0 ? read : EmaAlpha * read + (1 - EmaAlpha) * _readEma;
+            _writeEma = _writeEma < 0 ? write : EmaAlpha * write + (1 - EmaAlpha) * _writeEma;
+            _read[_head] = (float)_readEma;
+            _write[_head] = (float)_writeEma;
+            _head = (_head + 1) % _capacity;
+            if (_count < _capacity) _count++;
+        }
         Invalidate();
     }
 
@@ -247,7 +249,7 @@ internal sealed class IoGraph : Control
 
     /// <summary>Round the raw step UP to the next 1/2/5 × 10^k "nice" value (>= raw).
     /// Used for the axis so the tick count is deterministic and the trace always fits.</summary>
-    private static double NiceStepCeil(double raw)
+    internal static double NiceStepCeil(double raw)
     {
         if (raw <= 0) return 1;
         double mag = Math.Pow(10, Math.Floor(Math.Log10(raw)));

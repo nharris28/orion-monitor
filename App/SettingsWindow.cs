@@ -15,7 +15,7 @@ namespace HwMonitor;
 /// MainForm/Settings layer, and the Sync* methods pull state back in whenever the
 /// window is opened or a value changes elsewhere.
 /// </summary>
-internal sealed class SettingsWindow : Form
+internal sealed partial class SettingsWindow : Form
 {
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -23,13 +23,14 @@ internal sealed class SettingsWindow : Form
         DarkTitleBar.Apply(this);
     }
 
-    private const int NavWidth = 168;   // left navigation rail width
+    private const int NavWidth = 168;   // least width of the navigation rail; it grows to fit its labels
     private const int NavItemH = 38;    // nav row height
     private const int NavGap = 4;        // vertical gap between nav rows
     private const int NavTop = 12;       // top inset of the first nav row
 
-    private static readonly Font NavFontReg  = new("Segoe UI", 9.5f);
-    private static readonly Font NavFontBold = new("Segoe UI", 9.5f, FontStyle.Bold);
+    private const float NavPt = 9.5f;    // nav label size
+    private const float VersionPt = 8f;
+    private const int AlertsPage = 1;    // the one page long enough to scroll
 
     private readonly MainForm _owner;
     private readonly NavItem[] _nav = null!;
@@ -45,16 +46,20 @@ internal sealed class SettingsWindow : Form
     private SegButton[] _netPresets = null!;
     private WindowInput _netCustom = null!;
 
+    // One button per UpdateSpeed value, in its order.
+    private static readonly string[] SpeedNames = { "Automatic", "Full speed", "Power saving" };
+    private SegButton[] _speedBtns = null!;
+
     // Diagnostics controls
     private ToggleSwitch _recordBtn = null!, _dragLogBtn = null!;
 
     // Application controls
     private ToggleSwitch _startupBtn = null!, _trayBtn = null!, _alwaysOnTopBtn = null!;
-    private Label _updateHint = null!;
+    private OptionLabel _updateHint = null!;
     private SegButton _updateBtn = null!;
-    private Label _supportHint = null!;
+    private OptionLabel _supportHint = null!;
     private ToggleSwitch _egpuBtn = null!;
-    private Label _versionLabel = null!;
+    private OptionLabel _versionLabel = null!;
 
     internal SettingsWindow(MainForm owner)
     {
@@ -80,19 +85,16 @@ internal sealed class SettingsWindow : Form
         _nav = new[]
         {
             new NavItem("Card Preferences", 0, () => SelectCategory(0)),
-            new NavItem("Diagnostics",      1, () => SelectCategory(1)),
-            new NavItem("Application",      2, () => SelectCategory(2)),
+            new NavItem("Alerts",           3, () => SelectCategory(AlertsPage)),
+            new NavItem("Sessions",         4, () => SelectCategory(2)),
+            new NavItem("Diagnostics",      1, () => SelectCategory(3)),
+            new NavItem("Application",      2, () => SelectCategory(4)),
         };
         foreach (var item in _nav) navPanel.Controls.Add(item);
         // Dim version stamp pinned to the rail's bottom edge (Win11/LM Studio convention).
-        _versionLabel = new Label
+        _versionLabel = new OptionLabel("Orion Monitor v" + UpdateChecker.CurrentVersion())
         {
-            Text = "Orion Monitor v" + UpdateChecker.CurrentVersion(),
-            AutoSize = false,
-            Font = new Font("Segoe UI", 8f),
-            ForeColor = Theme.Lo,
             BackColor = Theme.Bg,
-            TextAlign = ContentAlignment.MiddleLeft,
         };
         navPanel.Controls.Add(_versionLabel);
         Controls.Add(navPanel);
@@ -101,12 +103,7 @@ internal sealed class SettingsWindow : Form
         Controls.Add(_navDivider);
 
         _contentHost = new Panel { BackColor = Theme.Bg, AutoScroll = true };
-        // When the vertical scrollbar appears/disappears the client width changes; re-lay
-        // out so the bubbles always match the new width exactly (converges in one pass).
-        _contentHost.ClientSizeChanged += (s, e) =>
-        {
-            if (_content is not null) UiLayout.LayoutSettingsStack(_contentHost, _content[_selected]);
-        };
+        _contentHost.HandleCreated += (s, e) => DarkTitleBar.DarkScrollBars(_contentHost);
         foreach (var category in _content)
             foreach (var card in category)
                 _contentHost.Controls.Add(card);
@@ -168,7 +165,7 @@ internal sealed class SettingsWindow : Form
         onTop.AddRow(MakeHint("Keep the main window above all other windows."), _alwaysOnTopBtn);
 
         var restore = new OptionCard { Title = "Restore Defaults" };
-        restore.AddRow(MakeHint("Resets card names and layout, units, graph lengths, and window and launch options."));
+        restore.AddRow(MakeHint("Resets card names and layout, units, graph lengths, update speed, alerts, session recording, and window and launch options."));
         restore.AddRow(new SegButton("Restore Defaults", _owner.RestoreDefaults) { Surface = Theme.Card, Danger = true });
 
         var updates = new OptionCard { Title = "Check for Updates" };
@@ -185,9 +182,17 @@ internal sealed class SettingsWindow : Form
         _egpuBtn = new ToggleSwitch("eGPU button", _owner.ToggleEgpuButton) { Surface = Theme.Card };
         egpu.AddRow(MakeHint("Adds an eGPU switch to the GPU card. A GPU marked as external is left out of the Power card's total."), _egpuBtn);
 
+        var speed = new OptionCard { Title = "Update Speed" };
+        _speedBtns = Array.ConvertAll(Enum.GetValues<UpdateSpeed>(),
+            v => new SegButton(SpeedNames[(int)v], () => _owner.SetUpdateSpeed(v)) { Surface = Theme.Card });
+        speed.AddRow(MakeHint($"Automatic updates every second when plugged in and every {Pace.SavingSec} seconds on battery."));
+        speed.AddRow(_speedBtns);
+
         _content = new[]
         {
-            new[] { temp, graphs, egpu },
+            new[] { temp, graphs, speed, egpu },
+            BuildAlerts(),
+            BuildSessions(),
             new[] { record, drag, report, support },
             new[] { startup, tray, onTop, updates, restore },
         };
@@ -200,19 +205,12 @@ internal sealed class SettingsWindow : Form
             sec => new SegButton($"{sec}s", () => apply(sec)) { Surface = Theme.Card });
         var custom = new WindowInput { Min = Settings.GraphMinSec, Max = Settings.GraphMaxSec, Surface = Theme.Card };
         custom.Committed += apply;
-        var hint = MakeHint($"{what} history ({Settings.GraphMinSec}–{Settings.GraphMaxSec} s)");
+        var hint = MakeHint($"{what} history\n({Settings.GraphMinSec}–{Settings.GraphMaxSec} s)");
         card.AddRow(new Control[] { hint }.Concat(presets).Append(custom).ToArray());
         return (presets, custom);
     }
 
-    private static Label MakeHint(string text) => new()
-    {
-        Text = text,
-        AutoSize = false,
-        Font = new Font("Segoe UI", 8.5f),
-        ForeColor = Theme.Lo,
-        BackColor = Theme.Card
-    };
+    private static OptionLabel MakeHint(string text) => new(text);
 
     // ---------------- navigation ----------------
 
@@ -221,17 +219,17 @@ internal sealed class SettingsWindow : Form
         if (_content is null || index < 0 || index >= _content.Length) return;
         _selected = index;
         for (int i = 0; i < _nav.Length; i++) _nav[i].SetSelected(i == index);
+        // Place the page before showing it, in one step, so a long one never appears half drawn.
+        _contentHost.SuspendLayout();
+        _contentHost.AutoScrollPosition = new Point(0, 0); // always start a category at the top
+        UiLayout.LayoutSettingsStack(_contentHost, _content[_selected]);
         for (int c = 0; c < _content.Length; c++)
             foreach (var card in _content[c])
                 card.Visible = c == index;
-        UiLayout.LayoutSettingsStack(_contentHost, _content[_selected]);
-        _contentHost.AutoScrollPosition = new Point(0, 0); // always start a category at the top
+        _contentHost.ResumeLayout(true);
     }
 
-    /// <summary>Standard UI scale for the nav rail: 1.0 at 96 DPI, growing with the window's
-    /// DPI. Nav fonts are point-sized and already scale on their own; only the pixel
-    /// metrics need this.</summary>
-    private float DpiScale => Math.Clamp((DeviceDpi > 0 ? DeviceDpi : 96) / 96f, 0.9f, 2.0f);
+    private float DpiScale => UiLayout.SettingsScale(this);
 
     private void LayoutAll()
     {
@@ -240,7 +238,7 @@ internal sealed class SettingsWindow : Form
         if (w <= 0 || h <= 0) return;
 
         float s = DpiScale;
-        int navW = Math.Max(80, (int)Math.Round(NavWidth * s));
+        int navW = Math.Max((int)Math.Round(NavWidth * s), _nav.Max(n => n.NaturalWidth()));
         int navH = Math.Max(20, (int)Math.Round(NavItemH * s));
         int navGap = (int)Math.Round(NavGap * s);
         int navTop = (int)Math.Round(NavTop * s);
@@ -250,6 +248,7 @@ internal sealed class SettingsWindow : Form
         navPanel.Bounds = new Rectangle(0, 0, navW, h);
         int y = navTop;
         foreach (var item in _nav) { item.Bounds = new Rectangle(0, y, navW, navH); y += navH + navGap; }
+        _versionLabel.TextFont = OptionsFonts.GetFont(VersionPt * OptionsFonts.TextScale(s), bold: false);
         int vh = (int)Math.Round(30 * s);
         int vx = (int)Math.Round(14 * s);
         _versionLabel.Bounds = new Rectangle(vx, h - vh - (int)Math.Round(8 * s), Math.Max(1, navW - vx), vh);
@@ -265,16 +264,16 @@ internal sealed class SettingsWindow : Form
     }
 
     /// <summary>
-    /// Opens the window at a size that shows the tallest category in full — no scrolling
-    /// needed — clamped to the current monitor's work area. The content host keeps
+    /// Opens the window at a size that shows the tallest category in full (Alerts aside: a long
+    /// list that scrolls), clamped to the current monitor's work area. The content host keeps
     /// AutoScroll only as a fallback for unusually small screens.
     /// </summary>
     private void FitToContent()
     {
         if (_content is null) return;
         int tallest = 0;
-        foreach (var category in _content)
-            tallest = Math.Max(tallest, UiLayout.DesiredStackHeight(this, category));
+        for (int i = 0; i < _content.Length; i++)
+            if (i != AlertsPage) tallest = Math.Max(tallest, UiLayout.DesiredStackHeight(this, _content[i]));
         if (tallest <= 0) return;
         try
         {
@@ -314,6 +313,12 @@ internal sealed class SettingsWindow : Form
         custom.Value = seconds;
     }
 
+    internal void SyncUpdateSpeed(UpdateSpeed speed)
+    {
+        if (IsDisposed) return;
+        for (int i = 0; i < _speedBtns.Length; i++) _speedBtns[i].SetSelected(i == (int)speed);
+    }
+
     internal void SyncRecordLog(bool on)      { if (!IsDisposed) _recordBtn.SetOn(on); }
     internal void SyncDragLog(bool on)        { if (!IsDisposed) _dragLogBtn.SetOn(on); }
     internal void SyncStartup(bool enabled)   { if (!IsDisposed) _startupBtn.SetOn(enabled); }
@@ -347,7 +352,7 @@ internal sealed class SettingsWindow : Form
     private sealed class NavItem : PressableControl
     {
         private readonly string _text;
-        private readonly int _icon; // 0 = sliders, 1 = pulse, 2 = window grid
+        private readonly int _icon; // 0 = sliders, 1 = pulse, 2 = window grid, 3 = bell, 4 = record
         private bool _selected;
 
         internal NavItem(string text, int icon, Action onClick) : base(text, new Size(NavWidth, NavItemH), onClick)
@@ -359,9 +364,22 @@ internal sealed class SettingsWindow : Form
 
         internal void SetSelected(bool sel) { _selected = sel; Invalidate(); }
 
+        // Icon and label positions, in design pixels.
+        private const int IconLeft = 14, IconSize = 16, IconGap = 8, RightPad = 12;
+
+        private Font LabelFont(float scale, bool bold) => OptionsFonts.GetFont(NavPt * OptionsFonts.TextScale(scale), bold);
+
+        /// <summary>Width that shows the whole label even when selected (bold).</summary>
+        internal int NaturalWidth()
+        {
+            float scale = UiLayout.SettingsScale(this);
+            return (int)Math.Ceiling((IconLeft + IconSize + IconGap + RightPad) * scale) + OptionLabel.Measure(_text, LabelFont(scale, bold: true)).Width;
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            float scale = UiLayout.SettingsScale(this);
             PaintChip(g, Theme.Bg);
             bool active = _selected || Hovered;
             if (_selected && !Hovered)
@@ -372,26 +390,23 @@ internal sealed class SettingsWindow : Form
             // Win11-style selected affordance: a small accent pill at the rail's left edge.
             if (_selected)
             {
-                float s0 = Math.Clamp((DeviceDpi > 0 ? DeviceDpi : 96) / 96f, 0.9f, 2.0f);
-                int barW = Math.Max(2, (int)Math.Round(3 * s0));
-                int barH = Math.Max(8, Height - (int)Math.Round(12 * s0));
+                int barW = Math.Max(2, (int)Math.Round(3 * scale));
+                int barH = Math.Max(8, Height - (int)Math.Round(12 * scale));
                 using var bar = CardPanel.RoundedRect(new Rectangle(0, (Height - barH) / 2, barW, barH), barW / 2f);
                 g.FillPath(Gfx.Brush(Theme.Accent), bar);
             }
             var color = active ? Theme.Hi : Theme.Md;
-            float scale = Math.Clamp((DeviceDpi > 0 ? DeviceDpi : 96) / 96f, 0.9f, 2.0f);
-            int iconX = (int)Math.Round(14 * scale);
-            int iconW = (int)Math.Round(16 * scale);
+            int iconX = (int)Math.Round(IconLeft * scale);
+            int iconW = (int)Math.Round(IconSize * scale);
             DrawNavIcon(g, color, scale, iconX, (Height - iconW) / 2, active);
-            var font = _selected ? NavFontBold : NavFontReg;
-            int textX = iconX + iconW + (int)Math.Round(8 * scale);
-            TextRenderer.DrawText(g, _text, font, new Rectangle(textX, 0, Math.Max(0, Width - textX), Height),
+            int textX = iconX + iconW + (int)Math.Round(IconGap * scale);
+            TextRenderer.DrawText(g, _text, LabelFont(scale, _selected), new Rectangle(textX, 0, Math.Max(0, Width - textX), Height),
                 color, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
 
-        /// <summary>Draws one of three small vector line icons inside a 16x16 design box
+        /// <summary>Draws one of five small vector line icons inside a 16x16 design box
         /// scaled by <paramref name="scale"/>: 0 = sliders (Card Preferences), 1 = pulse
-        /// (Diagnostics), 2 = window grid (Application). Vector-drawn (no image assets);
+        /// (Diagnostics), 2 = window grid (Application), 3 = bell (Alerts), 4 = record (Sessions). Vector-drawn (no image assets);
         /// stroke width scales with DPI so the icons match the label weight.</summary>
         private void DrawNavIcon(Graphics g, Color color, float scale, int boxX, int boxY, bool knobFillOnHover)
         {
@@ -416,6 +431,16 @@ internal sealed class SettingsWindow : Form
                         using var sq = CardPanel.RoundedRect(r, Math.Max(1f, 1.5f * scale));
                         g.DrawPath(pen, sq);
                     }
+                    break;
+                case 4: // record: ring and dot
+                    g.DrawEllipse(pen, boxX + 2 * scale, boxY + 2 * scale, 12 * scale, 12 * scale);
+                    g.FillEllipse(Gfx.Brush(color), boxX + 5 * scale, boxY + 5 * scale, 6 * scale, 6 * scale);
+                    break;
+                case 3: // bell: dome, rim, clapper
+                    g.DrawBezier(pen, P(3.5f, 11.5f), P(4.5f, 9), P(3, 2), P(8, 2));
+                    g.DrawBezier(pen, P(8, 2), P(13, 2), P(11.5f, 9), P(12.5f, 11.5f));
+                    g.DrawLine(pen, P(2, 11.5f), P(14, 11.5f));
+                    g.DrawBezier(pen, P(6.5f, 13.5f), P(7, 15), P(9, 15), P(9.5f, 13.5f));
                     break;
             }
         }

@@ -252,17 +252,24 @@ internal sealed class PowerCard : CardPanel
     public void Populate(IEnumerable<IHardware> hardware)
     {
         _gpus.Clear();
-        foreach (var g in hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel))
+        foreach (var g in hardware.Where(GpuSelector.IsGpu))
             _gpus.Add(g);
         _sig = "\u0000"; // force a Configure on the next tick
         _big.Text = "–";
+    }
+
+    /// <summary>The PC's estimated draw in watts, or 0 when nothing is being measured.</summary>
+    internal static double EstimatedTotal(double cpuWatts, double internalGpuWatts)
+    {
+        double measured = cpuWatts + internalGpuWatts;
+        return measured > 0 ? measured + RestAllowance : 0;
     }
 
     /// <summary>One sensor tick. CPU power comes from the shared Snapshot (already
     /// filtered to Total/Package/CPU power sensors); each GPU's board power is read
     /// through GpuSelector.GpuPowerWatts — the same single source of truth the GPU
     /// card's V/W line uses.</summary>
-    public void Update(MainForm.Snapshot s)
+    public void Update(MainForm.Snapshot s, int samples = 0)
     {
         if (_demo) return;
 
@@ -301,13 +308,13 @@ internal sealed class PowerCard : CardPanel
             externalW += w;
             if (vi < values.Length) values[vi++] = (float)w;
         }
-        _stack.Push(values);
+        _stack.Push(values, samples);
 
         // Big number: the estimated INTERNAL total, prefixed "≈" so nobody mistakes an
         // estimate for a measurement. Shown only when something real is being measured.
         double cpu = Math.Max(0, s.CpuPower);
-        double measured = cpu + internalW;
-        _big.Text = measured > 0 ? $"≈ {(int)Math.Round(measured + RestAllowance)} W" : "–";
+        double total = EstimatedTotal(cpu, internalW);
+        _big.Text = total > 0 ? $"≈ {(int)Math.Round(total)} W" : "–";
 
         // Strip: the honest breakdown — one line per power domain, each item prefixed by
         // its colour-matched legend dot (placed by AlignStripDots). Ellipsised to the

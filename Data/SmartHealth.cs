@@ -30,13 +30,12 @@ internal sealed class PhysicalDrive
 
     private Storage? _source;   // toolkit object for this drive (null when enumeration found nothing)
     private DateTime _healthCachedUtc = DateTime.MinValue;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(30);
 
-    public bool HealthFresh => (DateTime.UtcNow - _healthCachedUtc) < CacheTtl;
+    public bool HealthFresh => (DateTime.UtcNow - _healthCachedUtc) < DriveReads.HealthEvery;
 
     internal void Attach(Storage source) => _source = source;
 
-    /// <summary>Re-reads SMART data, honouring the 30-second in-memory cache.
+    /// <summary>Re-reads SMART data, at most every <see cref="DriveReads.HealthEvery"/>.
     /// Never touches the disk — every read is an ioctl against the drive.</summary>
     public void RefreshHealth()
     {
@@ -63,7 +62,7 @@ internal sealed class PhysicalDrive
             return;
         }
         d.SmartSupported = true;
-        d.HealthPercent = smart.Life is sbyte life && life >= 0 ? Math.Clamp((int)life, 0, 100) : null;
+        d.HealthPercent = SmartHealth.LifePercent(smart);
 
         // Some controllers only fill the "detected" power-on figure (SATA behind
         // certain bridges report Measured = 0), so take whichever is populated.
@@ -83,11 +82,15 @@ internal sealed class PhysicalDrive
 /// admin commands internally, works for drives behind USB bridges, and supplies correct
 /// model names for every bus type — replacing the hand-rolled ioctl/ATA parsing that
 /// failed on newer Windows builds (IOCTL_STORAGE_QUERY_PROPERTY rejected at the OS level).
-/// Enumeration happens once per card populate; per-drive refreshes are cached for 30 s
+/// Enumeration happens once per card populate; per-drive refreshes are cached briefly
 /// in memory (zero disk writes).
 /// </summary>
 internal static class SmartHealth
 {
+    /// <summary>Drive life remaining (0..100), or null when the drive doesn't report it.</summary>
+    internal static int? LifePercent(SmartInfo? smart) =>
+        smart?.Life is sbyte life && life >= 0 ? Math.Clamp((int)life, 0, 100) : null;
+
     /// <summary>Returns every physical drive the toolkit can see, with model,
     /// size and bus type filled in. SMART data is read lazily by RefreshHealth().</summary>
     public static List<PhysicalDrive> Enumerate()

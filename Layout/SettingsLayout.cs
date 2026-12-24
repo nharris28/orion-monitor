@@ -24,13 +24,14 @@ internal static partial class UiLayout
     internal const int OptBtnH       = 44; // button row height (design space)
     internal const int OptInputW     = 64; // custom value input width (design space)
     internal const int OptSwitchW    = 44; // ToggleSwitch track width (design space)
+    internal const int OptInlineGap  = 8;  // gap between a control and the words beside it (design space)
     internal const int OptSwitchH    = 20; // ToggleSwitch track height (design space)
 
     /// <summary>Natural (design-space) content height of a group card: title band + every row.
     /// Hairline divider rows contribute no height — they mark a boundary between rows.</summary>
     private static int NaturalHeight(OptionCard card)
     {
-        var f1 = OptionsFonts.Get(1f);
+        var f1 = OptionsFonts.Get(OptionsFonts.TextScale(1f));
         int h = OptContentTop;
         foreach (var row in card.Rows)
         {
@@ -42,10 +43,10 @@ internal static partial class UiLayout
 
     /// <summary>
     /// The standard scale for the Settings window: 1.0 at 96 DPI, growing proportionally
-    /// with the window's DPI. Used for EVERY category so all sections share identical
+    /// with the DPI of the monitor it is on. Used for the nav rail and EVERY category so all sections share identical
     /// button, font and spacing sizes.
     /// </summary>
-    private static float SettingsScale(Control host)
+    internal static float SettingsScale(Control host)
     {
         int dpi = host.DeviceDpi > 0 ? host.DeviceDpi : 96;
         return Math.Clamp(dpi / 96f, 0.9f, 2.0f);
@@ -60,13 +61,17 @@ internal static partial class UiLayout
     internal static void LayoutSettingsStack(Panel host, OptionCard[] cards)
     {
         if (host is null || cards is null || cards.Length == 0) return;
-        int hw = host.ClientSize.Width;
+        // Leave room for the scroll bar up front when the page needs one, so nothing has to
+        // be resized once it appears.
+        bool scrolls = DesiredStackHeight(host, cards) > host.Height;
+        int hw = host.Width - (scrolls ? SystemInformation.GetVerticalScrollBarWidthForDpi(host.DeviceDpi) : 0);
         if (hw <= 0) return;
         int m = Margin, g = Gap;
         float s = SettingsScale(host);
 
         int cardW = Math.Max(60, hw - 2 * m);
-        int y = m;
+        host.AutoScrollMargin = new Size(0, m);
+        int y = m + host.AutoScrollPosition.Y; // positions are relative to the scrolled view
         for (int i = 0; i < cards.Length; i++)
         {
             int h = Math.Max(24, (int)Math.Round(NaturalHeight(cards[i]) * s));
@@ -84,7 +89,7 @@ internal static partial class UiLayout
     {
         if (host is null || cards is null || cards.Length == 0) return 0;
         float s = SettingsScale(host);
-        int total = Margin;
+        int total = 2 * Margin - Gap; // a margin at each end, a gap only between cards
         foreach (var card in cards)
             total += Math.Max(24, (int)Math.Round(NaturalHeight(card) * s)) + Gap;
         return total;
@@ -95,7 +100,8 @@ internal static partial class UiLayout
     /// Row kinds, in check order:
     ///   • divider row (empty)  — records a hairline Y, contributes no height
     ///   • hint row (all Labels) — single-line text spanning the card
-    ///   • preference row (Label + controls) — label left, control cluster pinned right
+    ///   • preference row (Label + controls) — label left, control cluster pinned right;
+    ///     inline labels in the cluster make it read as a sentence
     ///     (Windows 11 preference style; segment buttons in a row share one uniform width)
     ///   • control-only row — buttons share the row's width evenly
     /// </summary>
@@ -105,7 +111,8 @@ internal static partial class UiLayout
         if (cw <= 0) return;
         var rows = card.Rows;
 
-        var f = OptionsFonts.Get(s);
+        float ts = OptionsFonts.TextScale(s);
+        var f = OptionsFonts.Get(ts);
         int L(float v) => CardScale.L(v, s);
         int pad = L(Padding);
         int contentW = Math.Max(60, cw - pad * 2);
@@ -128,10 +135,10 @@ internal static partial class UiLayout
             {
                 foreach (var c in row)
                 {
-                    var lb = (Label)c;
+                    var lb = (OptionLabel)c;
                     // Fit the hint's font so the text always fits the card width —
                     // a single-line label would otherwise clip mid-word at narrow sizes.
-                    lb.Font = OptionsFonts.FitFont(lb.Text, f.Hint.SizeInPoints, contentW - 2, bold: false);
+                    lb.TextFont = OptionsFonts.FitFont(lb.Text, f.Hint.SizeInPoints, contentW - 2, bold: false);
                     lb.Bounds = new Rectangle(pad, y, contentW, hintH);
                 }
                 y += hintH + rowGap;
@@ -145,42 +152,39 @@ internal static partial class UiLayout
 
                 // Segments share the widest natural width so a cluster is uniform (Win11 convention).
                 int segW = 0;
-                foreach (var c in row) if (c is SegButton sb) segW = Math.Max(segW, sb.NaturalWidth(s));
+                foreach (var c in row) if (c is SegButton sb) segW = Math.Max(segW, sb.NaturalWidth(ts));
 
-                int clusterW = 0, nCtl = 0;
-                foreach (var c in row)
+                int WidthOf(Control c) => c switch
                 {
-                    if (c is Label) continue;
-                    nCtl++;
-                    clusterW += c is SegButton ? segW : c is WindowInput ? inW : swW;
-                }
-                clusterW += hGap * Math.Max(0, nCtl - 1);
+                    OptionLabel words => words.InlineVariants!.Max(t => OptionLabel.Measure(t, f.Hint).Width),
+                    SegButton => segW,
+                    WindowInput => inW,
+                    _ => swW
+                };
+                // Words sit close to the control they follow; everything else keeps the full gap.
+                var cluster = row.Skip(1).ToArray();
+                int GapAfter(int i) => i == cluster.Length - 1 ? 0
+                    : cluster[i] is OptionLabel == cluster[i + 1] is OptionLabel || cluster[i + 1] is ToggleSwitch ? hGap : L(OptInlineGap);
+                var widths = Array.ConvertAll(cluster, WidthOf);
+                int clusterW = widths.Sum() + Enumerable.Range(0, cluster.Length).Sum(GapAfter);
 
+                // The label keeps the normal size and wraps beside the controls; it shrinks only
+                // if the wrapped text would still be taller than the row.
+                var lead = (OptionLabel)row[0];
                 int labelW = Math.Max(40, contentW - clusterW - hGap);
+                lead.TextFont = OptionLabel.Measure(lead.Text, f.Hint, labelW).Height <= bh ? f.Hint
+                    : OptionsFonts.FitFont(lead.Text, f.Hint.SizeInPoints, labelW * 2, bold: false);
+                lead.Bounds = new Rectangle(pad, y, labelW, bh);
+
                 int x = pad + contentW - clusterW;
-                foreach (var c in row)
+                for (int i = 0; i < cluster.Length; i++)
                 {
-                    if (c is Label lb)
-                    {
-                        // Keep the normal size and let it wrap beside the control; shrink only
-                        // if the wrapped text would still be taller than the row.
-                        lb.TextAlign = ContentAlignment.MiddleLeft;
-                        int wrappedH = TextRenderer.MeasureText(lb.Text, f.Hint, new Size(labelW, 0), TextFormatFlags.WordBreak).Height;
-                        lb.Font = wrappedH <= bh ? f.Hint : OptionsFonts.FitFont(lb.Text, f.Hint.SizeInPoints, labelW * 2, bold: false);
-                        lb.Bounds = new Rectangle(pad, y, labelW, bh);
-                    }
-                    else if (c is ToggleSwitch ts)
-                    {
-                        ts.Bounds = new Rectangle(x, y + Math.Max(0, (bh - swH) / 2), swW, swH);
-                    }
-                    else
-                    {
-                        if (c is SegButton sb) sb.TextScale = s;
-                        else if (c is WindowInput wi) wi.TextScale = s;
-                        int w = c is SegButton ? segW : inW;
-                        c.Bounds = new Rectangle(x, y, w, bh);
-                        x += w + hGap;
-                    }
+                    var c = cluster[i];
+                    SetTextScale(c, ts);
+                    if (c is OptionLabel words) words.TextFont = f.Hint;
+                    int w = widths[i], h = c is ToggleSwitch ? swH : bh;
+                    c.Bounds = new Rectangle(x, y + (bh - h) / 2, w, h);
+                    x += w + GapAfter(i);
                 }
                 y += bh + rowGap;
             }
@@ -193,8 +197,7 @@ internal static partial class UiLayout
                 int x = pad;
                 foreach (var c in row)
                 {
-                    if (c is SegButton sb) sb.TextScale = s;
-                    else if (c is WindowInput wi) wi.TextScale = s;
+                    SetTextScale(c, ts);
                     int w = c is WindowInput ? inW : bw;
                     c.Bounds = new Rectangle(x, y, w, bh);
                     x += w + hGap;
@@ -203,7 +206,13 @@ internal static partial class UiLayout
             }
         }
         card.DividerYs = dividerYs.Count > 0 ? dividerYs.ToArray() : Array.Empty<int>();
-        card.TextScale = s;
+        card.SetScale(s, ts);
+    }
+
+    private static void SetTextScale(Control c, float ts)
+    {
+        if (c is SegButton button) button.TextScale = ts;
+        else if (c is WindowInput input) input.TextScale = ts;
     }
 
     private static bool IsHintRow(Control[] row)

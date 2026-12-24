@@ -158,7 +158,7 @@ internal sealed class GpuSelector : CardPanel, IDeviceCard
 
     public void Populate(IEnumerable<IHardware> hardware)
     {
-        var found = hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel).ToList();
+        var found = hardware.Where(IsGpu).ToList();
         _gpus = DeviceList.Promote(found, _preferred, KeyOf);
         _picker.SetItems(BuildItems(), _gpus.Count > 0 ? 0 : -1);
         UpdateInfo();
@@ -169,7 +169,7 @@ internal sealed class GpuSelector : CardPanel, IDeviceCard
         var list = new List<string>();
         for (int i = 0; i < _gpus.Count; i++)
         {
-            double temp = GpuMainTemp(_gpus[i]);
+            double temp = GpuReading.Of(_gpus[i]).Temp;
             string real = _gpus[i].Name;
             string label = LabelOf(_gpus[i]);
             // The selected GPU's temperature is already the card's headline number; the list
@@ -210,6 +210,9 @@ internal sealed class GpuSelector : CardPanel, IDeviceCard
         _picker.SetItems(BuildItems(), _picker.SelectedIndex);
     }
 
+    internal static bool IsGpu(IHardware h) =>
+        h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
+
     /// <summary>Board power draw (W) for one GPU: the max of any Total/Board/GPU-named
     /// power sensor. Single source of truth — this GPU card's V/W line and the Power
     /// card's bands both read through here, so they can never disagree.</summary>
@@ -243,14 +246,13 @@ internal sealed class GpuSelector : CardPanel, IDeviceCard
 
     /// <summary>Live main (core) temperature of the selected GPU in Celsius, or 0 when
     /// no reading is available. Exposed so the system-tray temp icon can mirror it.</summary>
-    internal double LastMainTemp;
+    internal double MainTemp => Selected is { } g ? GpuReading.Of(g).Temp : 0;
 
     public void UpdateInfo()
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _gpus.Count)
         {
             _extBtn.Visible = false;
-            LastMainTemp = 0;
             _bigTemp.Text = "–";
             _hot.Text = "select a gpu";
             _metrics.Text = "";
@@ -263,49 +265,20 @@ internal sealed class GpuSelector : CardPanel, IDeviceCard
         var g = _gpus[_picker.SelectedIndex];
         _extBtn.Visible = true;
         _extBtn.SetSelected(Settings.IsExternalGpu(g.Name));
-        double temp = 0, hot = 0, volt = 0, load = 0;
+        var (temp, hot, memory, volt, load) = GpuReading.Of(g);
         double watts = GpuPowerWatts(g);
-        foreach (var sensor in g.Sensors)
-        {
-            float v = sensor.Value ?? 0f;
-            string n = sensor.Name ?? "";
-            switch (sensor.SensorType)
-            {
-                case SensorType.Temperature:
-                    if (n.Contains("Hot Spot") || n.Contains("Hotspot") || n.Contains("Junction")) hot = v;
-                    else if (v > 0) temp = Math.Max(temp, v);
-                    break;
-                case SensorType.Load:
-                    if (n.Contains("Core") || n.Contains("Graphics")) load = Math.Max(load, v);
-                    break;
-                case SensorType.Voltage:
-                    volt = Math.Max(volt, v);
-                    break;
-            }
-        }
 
         _bigTemp.Text = temp > 0 ? MainForm.TempStr(temp) : "n/a";
-        _hot.Text = hot > 0 ? $"hot spot   {MainForm.TempStr(hot)}" : "hot spot   n/a";
+        // Not every GPU reports a hot spot; its memory temperature is the next most useful.
+        _hot.Text = hot > 0 ? $"hot spot   {MainForm.TempStr(hot)}"
+            : memory > 0 ? $"memory   {MainForm.TempStr(memory)}" : "hot spot   n/a";
         _metrics.Text = MainForm.Metrics(volt, watts);
         _bar.Value = MainForm.TempBarValue(temp, 100);
-        _ring.Value = Percent.ToFraction(load);
-        LastMainTemp = temp;
+        _ring.SetReading(load is double percent ? Percent.ToFraction(percent) : null);
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
         LayoutTitleRow();
     }
 
     // Test-only: open the device menu programmatically and hand back the popup form.
     internal Form? OpenPickerForTest() => _picker.OpenForTest();
-
-    private static double GpuMainTemp(IHardware g)
-    {
-        double temp = 0;
-        foreach (var sensor in g.Sensors)
-            if (sensor.SensorType == SensorType.Temperature && (sensor.Value ?? 0f) > 0 &&
-                !(sensor.Name ?? "").Contains("Hot Spot") &&
-                !(sensor.Name ?? "").Contains("Hotspot") &&
-                !(sensor.Name ?? "").Contains("Junction"))
-                temp = Math.Max(temp, sensor.Value ?? 0f);
-        return temp;
-    }
 }

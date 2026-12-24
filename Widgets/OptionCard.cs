@@ -18,7 +18,7 @@ internal sealed class OptionCard : CardPanel
 {
     private readonly List<Control[]> _rows = new();
     private string _title = "";
-    private float _textScale = 1f;
+    private float _scale = 1f, _textScale = 1f;
 
     /// <summary>The rows to lay out, top to bottom. Each row's controls share one Y line.</summary>
     internal IReadOnlyList<Control[]> Rows => _rows;
@@ -43,14 +43,21 @@ internal sealed class OptionCard : CardPanel
         set { if (_title != value) { _title = value ?? ""; Invalidate(); } }
     }
 
-    /// <summary>
-    /// Scale applied to the title text. Set by the layout pass; changing it repaints
-    /// the card so the title grows/shrinks with the window like everything else.
-    /// </summary>
-    internal float TextScale
+    /// <summary>Set by the layout pass: the scale for spacing, and the one for text (they
+    /// differ when monitors use different scaling).</summary>
+    internal void SetScale(float scale, float textScale)
     {
-        get => _textScale;
-        set { if (Math.Abs(_textScale - value) > 0.0001f) { _textScale = value; Invalidate(); } }
+        if (_scale == scale && _textScale == textScale) return;
+        (_scale, _textScale) = (scale, textScale);
+        Invalidate();
+    }
+
+    /// <summary>Removes and disposes every row, to fill the card again.</summary>
+    internal void ClearRows()
+    {
+        var old = _rows.SelectMany(r => r).ToArray();
+        _rows.Clear();
+        foreach (var c in old) c.Dispose(); // also takes it off the card
     }
 
     /// <summary>Appends a row of controls and adds them to the card.</summary>
@@ -63,7 +70,7 @@ internal sealed class OptionCard : CardPanel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        int pad = CardScale.L(UiLayout.Padding, _textScale);
+        int pad = CardScale.L(UiLayout.Padding, _scale);
 
         // Hairline dividers between grouped preference rows. Positions are recorded
         // by the layout pass; the line sits centred in the gap above its row.
@@ -77,9 +84,9 @@ internal sealed class OptionCard : CardPanel
         if (string.IsNullOrEmpty(_title)) return;
 
         // Same title font as the monitor cards (ScaledFonts caches one set per scale step).
-        var f = ScaledFonts.Get(_textScale > 0.2f ? _textScale : 1f);
+        var f = ScaledFonts.Get(_textScale);
         TextRenderer.DrawText(e.Graphics, _title, f.Title,
-            new Rectangle(pad, CardScale.L(UiLayout.TitleTop, _textScale),
+            new Rectangle(pad, CardScale.L(UiLayout.TitleTop, _scale),
                           Math.Max(1, Width - pad * 2), f.Title.Height),
             Theme.Lo, TextFormatFlags.NoPadding);
     }

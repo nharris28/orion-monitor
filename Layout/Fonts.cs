@@ -21,7 +21,19 @@ internal static class OptionsFonts
     private static readonly Dictionary<float, Font> _fontByPt = new();
     private static readonly Dictionary<float, Font> _boldByPt = new();
 
-    private static Font GetFont(float pt, bool bold)
+    // Windows sizes point-based text by the main display's scaling, while a window is laid out
+    // for the monitor it is on. With mixed scaling the two differ, so text is corrected here.
+    private static readonly float SystemScale = ReadSystemScale();
+    private static float ReadSystemScale()
+    {
+        using var g = Graphics.FromHwnd(IntPtr.Zero);
+        return g.DpiY / 96f;
+    }
+
+    /// <summary>The factor for point sizes that makes text match a layout drawn at <paramref name="uiScale"/>.</summary>
+    internal static float TextScale(float uiScale) => uiScale / SystemScale;
+
+    internal static Font GetFont(float pt, bool bold)
     {
         var cache = bold ? _boldByPt : _fontByPt;
         float key = (float)Math.Round(pt, 2);

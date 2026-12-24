@@ -59,6 +59,13 @@ public sealed partial class MainForm
         _settingsWindow?.SyncAlwaysOnTop(next);
     }
 
+    internal void SetUpdateSpeed(UpdateSpeed speed)
+    {
+        Settings.SetUpdateSpeed(speed);
+        ApplyPace();
+        _settingsWindow?.SyncUpdateSpeed(speed);
+    }
+
     internal void ToggleEgpuButton()
     {
         bool next = !Settings.GetShowEgpuButton();
@@ -182,12 +189,15 @@ public sealed partial class MainForm
         w.SyncUnitSelection(_tempUnit);
         w.SyncIoWindow(Settings.GetIoWindow());
         w.SyncNetWindow(Settings.GetNetWindow());
+        w.SyncUpdateSpeed(Settings.GetUpdateSpeed());
         w.SyncRecordLog(_recordLog);
         w.SyncDragLog(_dragLogEnabled);
         w.SyncStartup(StartupEntry.IsEnabled());
         w.SyncTray(Settings.GetStartMinimized());
         w.SyncAlwaysOnTop(Settings.GetAlwaysOnTop());
         w.SyncEgpuButton(Settings.GetShowEgpuButton());
+        w.SyncAlerts();
+        w.SyncSessions();
     }
 
     /// <summary>
@@ -320,7 +330,11 @@ public sealed partial class MainForm
     /// <summary>
 
     // Keeps the Settings window's unit buttons in step with the live unit (no-op when closed).
-    private void UpdateUnitSelection() => _settingsWindow?.SyncUnitSelection(_tempUnit);
+    private void UpdateUnitSelection()
+    {
+        _settingsWindow?.SyncUnitSelection(_tempUnit);
+        _settingsWindow?.SyncAlerts(); // temperature limits are shown in the chosen unit
+    }
 
     /// <summary>
     /// "Restore Defaults" action: after a confirmation, resets every user customization
@@ -330,7 +344,7 @@ public sealed partial class MainForm
     internal void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, both graph lengths, and window and launch options to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, both graph lengths, update speed, alerts, session recording, and window and launch options to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 
@@ -346,6 +360,7 @@ public sealed partial class MainForm
         // settings, so only state that lives outside the cards is applied here.
         SetHeaderCollapsed(Settings.GetHeaderCollapsed());
         TopMost = Settings.GetAlwaysOnTop();
+        ApplyPace();
         _cpuTray?.ReloadMode();
         _gpuTray?.ReloadMode();
         if (_recordLog)

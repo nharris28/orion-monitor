@@ -5,7 +5,7 @@ using System.Windows.Forms;
 namespace HwMonitor;
 
 /// <summary>Which line-drawing icon a <see cref="Glyph"/> should draw.</summary>
-internal enum GlyphKind { Cpu, Gpu, Ram, Drive, Bolt }
+internal enum GlyphKind { Cpu, Gpu, Ram, Drive, Bolt, Clock }
 
 /// <summary>
 /// Minimalist line-drawing icons for the cards. Drawn in a fixed 26x26 design
@@ -34,12 +34,14 @@ internal sealed class Glyph : PressableControl
     /// short icons, so each uses a wider box than the square shared by the CPU glyph; their
     /// drawn height is matched to the other glyphs so everything sits at the same size and
     /// centre, with width following each icon's own (wide) aspect ratio.</summary>
-    public (int w, int h) UnscaledBox => Kind switch
+    public (int w, int h) UnscaledBox => BoxOf(Kind);
+
+    internal static (int w, int h) BoxOf(GlyphKind kind) => kind switch
     {
         GlyphKind.Ram   => (UiLayout.RamGlyphW, UiLayout.GlyphSize),
         GlyphKind.Drive => (UiLayout.DriveGlyphW, UiLayout.GlyphSize),
         GlyphKind.Gpu   => (UiLayout.GpuGlyphW, UiLayout.GlyphSize),
-        _               => (UiLayout.GlyphSize, UiLayout.GlyphSize), // Cpu and Bolt share the square box
+        _               => (UiLayout.GlyphSize, UiLayout.GlyphSize), // the line drawings share the square box
     };
 
     public Glyph() : base("", new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), () => { })
@@ -60,33 +62,53 @@ internal sealed class Glyph : PressableControl
         var g = e.Graphics;
         PaintChip(g, Theme.Card, Math.Min(Width, Height) / 2f);
 
+        Draw(g, Kind, Width, Height, Hovered ? Theme.Hi : Theme.GlyphInk);
+    }
+
+    /// <summary>Draws a glyph into a box of the given size at the origin: the cards use it for
+    /// themselves and session reports for their summary.</summary>
+    internal static void Draw(Graphics g, GlyphKind kind, int w, int h, Color ink)
+    {
         // The RAM DIMM, the SSD, and the GPU are all rendered from their embedded image in
         // physical pixels (rather than the uniform design-space scale the CPU uses). This lets
         // their heights match the other glyphs and keeps them clean at any DPI — the RAM/SSD
         // are wide, so a shared design scale would distort or clip them.
-        if (Kind == GlyphKind.Ram)
+        switch (kind)
         {
-            DrawRam(g, Width, Height);
-            return;
-        }
-        if (Kind == GlyphKind.Drive)
-        {
-            DrawDrive(g, Width, Height);
-            return;
-        }
-        if (Kind == GlyphKind.Gpu)
-        {
-            DrawGpu(g, Width, Height);
-            return;
+            case GlyphKind.Ram: DrawRam(g, w, h); return;
+            case GlyphKind.Drive: DrawDrive(g, w, h); return;
+            case GlyphKind.Gpu: DrawGpu(g, w, h); return;
         }
 
-        float s = Width > 0 ? Width / Design : 1f;
+        float s = w > 0 ? w / Design : 1f;
         g.ScaleTransform(s, s);
-        var pen = Gfx.CapPen(Hovered ? Theme.Hi : Theme.GlyphInk, 1.3f);
-        if (Kind == GlyphKind.Cpu)
-            DrawCpu(g, pen);
-        else if (Kind == GlyphKind.Bolt)
-            DrawBolt(g, pen);
+        var pen = Gfx.CapPen(ink, 1.3f);
+        switch (kind)
+        {
+            case GlyphKind.Cpu: DrawCpu(g, pen); break;
+            case GlyphKind.Bolt: DrawBolt(g, pen); break;
+            case GlyphKind.Clock: DrawClock(g, pen); break;
+        }
+    }
+
+    /// <summary>A glyph as a picture of exactly this many pixels, for reports. The GPU goes
+    /// through the pipeline that keeps thin artwork solid when it's small.</summary>
+    internal static Bitmap Picture(GlyphKind kind, int w, int h)
+    {
+        var picture = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(picture);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (kind == GlyphKind.Gpu) NetGlyphs.DrawArt(g, new RectangleF(0, 0, w, h), "gpu_icon.png", Theme.GlyphInk, w * 0.84f); // the size it has in its box on the card
+        else Draw(g, kind, w, h, Theme.GlyphInk);
+        return picture;
+    }
+
+    /// <summary>Clock face at a little past four, in the shared 26×26 design space.</summary>
+    private static void DrawClock(Graphics g, Pen pen)
+    {
+        g.DrawEllipse(pen, 3f, 3f, 20f, 20f);
+        g.DrawLine(pen, 13f, 7f, 13f, 13f);
+        g.DrawLine(pen, 13f, 13f, 17f, 15.5f);
     }
 
     /// <summary>Lightning-bolt line art for the Power card, in the shared 26×26 design

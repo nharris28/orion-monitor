@@ -76,16 +76,15 @@ public sealed partial class MainForm : Form, IMessageFilter
         RestoreSavedWindowPosition(); // reopen where the user last closed the window (item #4, 2026-12-23); invalid/absent -> stays CenterScreen
         // Track the last NORMAL (non-maximized) placement: if the app is closed while
         // maximized, we still remember where the window sits when it is restored.
-        Resize += (s, e) => { if (WindowState == FormWindowState.Normal) _lastNormalBounds = Bounds; };
+        Resize += (s, e) =>
+        {
+            if (WindowState == FormWindowState.Normal) _lastNormalBounds = Bounds;
+            UpdateCardsShown();
+        };
+        VisibleChanged += (s, e) => UpdateCardsShown();
         SetupTrayIcon();      // system-tray icon: the anchor for "start minimized to tray"
         SetupTempTrayIcons(); // per-component tray icons showing live, heat-coloured temps
-        if (Settings.GetStartMinimized())
-        {
-            // "Start minimized to tray": begin hidden. The sensor engine starts on the
-            // first real show (OnShown), so nothing is wasted while hidden; the tray's
-            // Open menu (or a double-click on the tray icon) brings the window back.
-            Load += (s, e) => Hide();
-        }
+        _startHidden = Settings.GetStartMinimized();
         // "Always on top": the persisted preference is applied once here at startup;
         // the Settings-window toggle flips TopMost live while the app runs.
         TopMost = Settings.GetAlwaysOnTop();
@@ -123,6 +122,8 @@ public sealed partial class MainForm : Form, IMessageFilter
             _ = poll.ContinueWith(_ => { try { computer?.Close(); } catch { } }, TaskScheduler.Default); // drain, then release WMI / NVML / native sensor handles
         else
             try { computer?.Close(); } catch { }   // releases WMI / NVML / native sensor handles
+        // A session still being recorded ends here, so its report is kept.
+        try { EndSession(show: false); } catch (Exception ex) { ErrLog("session-end", ex); }
         // Remove the tray icons so a stale ghost icon never lingers after exit.
         try { _trayIcon?.Dispose(); } catch { }
         _trayIcon = null;
@@ -185,10 +186,13 @@ public sealed partial class MainForm : Form, IMessageFilter
         };
         var menu = new ContextMenuStrip { BackColor = Theme.Card, ForeColor = Theme.Hi };
         menu.Items.Add("Open Orion Monitor", null, (s, e) => ShowFromTray());
+        _recordItem = new ToolStripMenuItem("Record Session", null, (s, e) => ToggleSession());
+        menu.Items.Add(_recordItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (s, e) => { if (_trayIcon != null) _trayIcon.Visible = false; Close(); });
         _trayIcon.ContextMenuStrip = menu;
         _trayIcon.DoubleClick += (s, e) => ShowFromTray();
+        _trayIcon.BalloonTipClicked += (s, e) => (_onNotifyClick ?? ShowFromTray)();
     }
 
     /// <summary>Creates the CPU + GPU tray icons that show the live temperature beside
@@ -207,6 +211,23 @@ public sealed partial class MainForm : Form, IMessageFilter
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
+    }
+
+    private bool _startHidden;
+
+    /// <summary>"Start minimized to tray": swallows the first show, so the window never appears.
+    /// (Hiding it during Load doesn't work: Windows shows it again straight after.) The sensors
+    /// start all the same, for the tray icons and alerts; the tray's Open brings the window up.</summary>
+    protected override void SetVisibleCore(bool value)
+    {
+        if (value && _startHidden)
+        {
+            _startHidden = false;
+            CreateHandle(); // the sensor engine reports back through the window
+            Task.Run(Start);
+            value = false;
+        }
+        base.SetVisibleCore(value);
     }
 
     protected override void OnShown(EventArgs e) { if (!_pollSuspended) Task.Run(Start); }
@@ -242,7 +263,12 @@ public sealed partial class MainForm : Form, IMessageFilter
         _gearBtn = new GearButton(OpenSettings);
         Controls.Add(_gearBtn);
 
-        // "?" help button (header, just left of the gear): toggles global help mode —
+        // Record button, between the "?" and the gear: records a session for a report.
+        _recordBtn = new RecordButton(ToggleSession);
+        Controls.Add(_recordBtn);
+        HelpTips.SetTip(_recordBtn, RecordTipOff);
+
+        // "?" help button (header, left of the record button): toggles global help mode —
         // hover tooltips describing what each card element measures. Off by default.
         _helpBtn = new HelpButton(ToggleHelpMode);
         Controls.Add(_helpBtn);
@@ -382,16 +408,18 @@ public sealed partial class MainForm : Form, IMessageFilter
         // header (hidden while collapsed; the chevron button stays visible)
         bool hdr = !_headerCollapsed;
         _headerLine.Visible = hdr;
-        _gearBtn.Visible = hdr;
-        _helpBtn.Visible = hdr;
+        var buttons = new Control[] { _gearBtn, _recordBtn, _helpBtn }; // from the right edge inwards
+        foreach (var b in buttons) b.Visible = hdr;
         if (hdr)
         {
             _headerLine.Bounds = new Rectangle(0, headerH - 2, w, 1);
-            // Gear button (settings) sits at the header's top-right.
-            int gearS = UiLayout.IconBtnPx(chrome);
-            _gearBtn.Bounds = new Rectangle(w - UiLayout.Margin - gearS, (headerH - gearS) / 2, gearS, gearS);
-            // "?" help button sits just left of the gear, with a small gap.
-            _helpBtn.Bounds = new Rectangle(w - UiLayout.Margin - gearS * 2 - 6, (headerH - gearS) / 2, gearS, gearS);
+            int size = UiLayout.IconBtnPx(chrome), x = w - UiLayout.Margin;
+            foreach (var b in buttons)
+            {
+                x -= size;
+                b.Bounds = new Rectangle(x, (headerH - size) / 2, size, size);
+                x -= 6;
+            }
         }
 
         // chevron button: centred horizontally on the header strip in both states

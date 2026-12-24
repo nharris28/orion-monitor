@@ -79,11 +79,17 @@ internal sealed class PowerStack : Control
         return true;
     }
 
-    /// <summary>One tick of data. Length must equal the configured band count; negatives
+    /// <summary>One reading, standing for <paramref name="samples"/> seconds (see SampleClock). Length must equal the configured band count; negatives
     /// are clamped to zero (a sensor reporting junk must not carve a hole in the stack).</summary>
-    internal void Push(float[] values)
+    internal void Push(float[] values, int samples = 1)
     {
-        if (_buf.Length == 0 || values.Length != _buf.Length) return;
+        if (samples <= 0 || _buf.Length == 0 || values.Length != _buf.Length) return;
+        for (; samples > 0; samples--) Add(values);
+        Invalidate();
+    }
+
+    private void Add(float[] values)
+    {
         for (int b = 0; b < values.Length; b++)
         {
             float v = values[b] < 0 ? 0f : values[b];
@@ -94,7 +100,6 @@ internal sealed class PowerStack : Control
         }
         _head = (_head + 1) % Capacity;
         if (_count < Capacity) _count++;
-        Invalidate();
     }
 
     /// <summary>Wipes the history and re-seeds the scale (used by demo/reset paths).</summary>

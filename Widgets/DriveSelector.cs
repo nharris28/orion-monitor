@@ -237,14 +237,14 @@ internal sealed class DriveSelector : CardPanel, IFetchable, IDeviceCard
 
     /// <summary>Apply phase — UI thread. Re-renders the drive menu labels and the big
     /// readout from pre-fetched values.</summary>
-    public void ApplyFetch()
+    public void ApplyFetch(int samples = 0)
     {
         int sel = _picker.SelectedIndex;
         _picker.SetItems(BuildItems(), sel);
-        UpdateInfo();
+        UpdateInfo(samples);
     }
 
-    public void UpdateInfo()
+    private void UpdateInfo(int samples = 0)
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _drives.Count)
         {
@@ -256,29 +256,38 @@ internal sealed class DriveSelector : CardPanel, IFetchable, IDeviceCard
         }
 
         var d = _drives[_picker.SelectedIndex];
-        float temp = -1f;
-        foreach (var sensor in d.Sensors)
-        {
-            // First *live* temperature; skip threshold/limit sensors (e.g. "Critical Temperature 84").
-            if (sensor.Value is float v && sensor.SensorType == SensorType.Temperature
-                && temp < 0f && v > 0f && !MainForm.IsLimitName(sensor.Name ?? ""))
-                temp = v;
-        }
-
+        float temp = ReadTemp(d) ?? -1f;
         _bigTemp.Text = temp >= 0f ? MainForm.TempStr(temp) : "n/a";
         var io = ReadIo(d);
         _io.Text = IoLine(io.read, io.write, io.throughput);
         _bar.Value = MainForm.TempBarValue(temp, 100);
         _ring.SetReading(_pendUsedFrac >= 0f ? _pendUsedFrac : null); // pre-fetched on the poll thread (audit #2: UI-thread I/O)
-        // One sample per tick feeds the rolling activity chart (label + graph share the read).
-        _graph.Push(io.read, io.write);
+        // The label and the graph share the read.
+        _graph.Push(io.read, io.write, samples);
         UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
         AlignDots();
     }
 
+    /// <summary>First live temperature (°C), skipping threshold sensors such as "Critical
+    /// Temperature 84"; null when the drive doesn't report one.</summary>
+    internal static float? ReadTemp(IHardware d)
+    {
+        foreach (var sensor in d.Sensors)
+            if (sensor.SensorType == SensorType.Temperature && sensor.Value is > 0f and var v && !MainForm.IsLimitName(sensor.Name ?? ""))
+                return v;
+        return null;
+    }
+
+    /// <summary>Live read/write in bytes per second, or null when the drive reports activity only.</summary>
+    internal static (float read, float write)? ReadRates(IHardware d) =>
+        ReadIo(d) is { throughput: true } io ? (io.read, io.write) : null;
+
+    /// <summary>SMART life remaining in percent, or null when the drive doesn't report it.</summary>
+    internal static int? ReadHealth(IHardware d) => SmartHealth.LifePercent(PhysicalOf(d)?.Smart);
+
     /// <summary>Fraction (0..1) of the drive that is used, or null when it isn't known. Only
     /// ever this drive's own data: its "Used Space" sensor, or the volumes on its partitions.</summary>
-    private static float? UsedFraction(IHardware d)
+    internal static float? UsedFraction(IHardware d)
     {
         foreach (var s in d.Sensors)
             if ((s.Name ?? "").Contains("Used Space", StringComparison.OrdinalIgnoreCase) && s.Value is float percent)
