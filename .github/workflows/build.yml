@@ -1,0 +1,64 @@
+# CI build check for Orion Monitor.
+#
+# Purpose: prove that every pushed commit still compiles and can produce an
+# installer — early warning for broken builds, NOT a release gate. Releases
+# remain manual (see RELEASING.md): clean publish + --dump sensor gate +
+# MD5 check of the win-variant System.Threading.AccessControl, which depends
+# on the exact SDK/runtime versions of the release machine and can differ here.
+#
+# The workflow derives the app version from the csproj (single source of truth),
+# so it tracks version bumps automatically.
+
+name: Build check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Read app version from csproj
+        id: version
+        shell: bash
+        run: |
+          v=$(grep -oP '(?<=<Version>)[^<]+' HwMonitor.csproj)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "App version: $v"
+
+      - name: Publish (win-x64, self-contained)
+        run: dotnet publish HwMonitor.csproj -c Release -r win-x64 --self-contained true -o publish
+
+      - name: Self-test (pure-logic regression harness)
+        # Runs the app's own --selftest: version parsing, core indexing, hybrid
+        # tier classification, RAM locator shapes, settings persistence. Fails the
+        # build on any regression. No hardware or elevation needed on the runner.
+        run: publish/OrionMonitor.exe --selftest
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+            "/DMyAppSource=${{ github.workspace }}\publish" `
+            "/DMyAppVersion=${{ steps.version.outputs.version }}" `
+            OrionMonitor.iss
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrionMonitorSetup-${{ steps.version.outputs.version }}
+          path: installer/OrionMonitorSetup-*.exe
+          if-no-files-found: error
