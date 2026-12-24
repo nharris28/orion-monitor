@@ -1,3 +1,14 @@
+## Orion Monitor 1.7.9
+
+**Fixes & polish**
+- Network card: the "link speed" label can no longer overlap the Wi-Fi/Ethernet glyphs on first load — the title row now re-anchors itself the moment the label text changes, at any display scaling.
+- Header and footer buttons (+, padlock, ?, gear) now scale with your display's DPI setting, so they no longer look tiny on 125%/150% scaled monitors.
+- Settings → Application: "Restore Defaults" now sits at the very bottom of the list, keeping the destructive action last.
+- The Check for Updates card now shows your installed version at a glance.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.7.9.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.7.8
 
 **Reliability**

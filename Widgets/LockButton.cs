@@ -14,25 +14,11 @@ namespace HwMonitor;
 /// options SegButtons there is no child surface that can swallow clicks — every
 /// point of the icon raises <see cref="Control.Click"/>.
 /// </summary>
-internal sealed class LockButton : Panel
+internal sealed class LockButton : PressableControl
 {
-    private readonly Action _onClick;
     private bool _locked = true;   // true = closed padlock (move mode off)
-    private bool _hover;
 
-    public LockButton(Action onClick)
-    {
-        _onClick = onClick;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Bg;
-        Cursor = Cursors.Hand;
-        Size = new Size(28, 28);
-
-        Click += (s, e) => _onClick();
-        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-    }
+    public LockButton(Action onClick) : base("Unlock or lock card layout", new Size(UiLayout.IconBtn, UiLayout.IconBtn), onClick) {}
 
     /// <summary>True draws the closed padlock (cards locked); false draws the open one.</summary>
     public bool Locked
@@ -47,20 +33,13 @@ internal sealed class LockButton : Panel
 
         // We own the background (UserPaint + AllPaintingInWmPaint): paint the form
         // colour first so the control blends into the footer seamlessly.
-        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PaintChip(g, Theme.Bg);
 
         // All geometry lives in a 16x16 design space and scales with the control.
         float s = Math.Min(Width, Height) / 16f;
-        Color ink = _hover ? Theme.Hi : (_locked ? Theme.Lo : Theme.Md);
+        Color ink = Hovered ? Theme.Hi : (_locked ? Theme.Lo : Theme.Md);
 
         // Subtle hover backdrop, same idea as the options SegButtons.
-        if (_hover)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
-
         var pen = Gfx.RoundPen(ink, 1.4f * s);
 
         // Shackle: closed = full top half seated on the body (both ends touch it);

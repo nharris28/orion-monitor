@@ -10,17 +10,23 @@ namespace HwMonitor;
 /// host writes. All data comes from direct SMART ioctls — nothing is fabricated;
 /// any field the drive doesn't expose is shown honestly as "n/a".
 /// </summary>
-internal sealed class HealthCard : CardPanel, IFetchable
+internal sealed class HealthCard : CardPanel, IFetchable, IDeviceCard
 {
     private TitleDropdown _picker = null!;
     private Glyph _glyph = null!;
     private Label _caption = null!;
     private SpacedLabel _sub = null!;
     private UsageRing _ring = null!;
-    private readonly List<PhysicalDrive> _drives = new();
+    private List<PhysicalDrive> _drives = new(); // replaced, never edited: the poll thread reads it
+    private string? _preferred;
     private int _subY, _subPad; // cached from Relayout so UpdateInfo can reposition after text changes
 
     public UsageRing GetRing() => _ring;
+    public event Action? DeviceChanged;
+    public void PreferDevice(string? key) => _preferred = key;
+    public string DeviceKey => _picker.SelectedIndex >= 0 && _picker.SelectedIndex < _drives.Count
+        ? KeyOf(_drives[_picker.SelectedIndex]) : _preferred ?? "";
+    private static string KeyOf(PhysicalDrive d) => DeviceList.Key(d.Model, d.Number);
 
     public HealthCard()
     {
@@ -82,10 +88,7 @@ internal sealed class HealthCard : CardPanel, IFetchable
         // Reserve one caption line ("Drive Health") above the gauge, then give the
         // remainder to the hero ring. The caption is centred on the gauge's centre
         // line, so the gauge always sits centred directly beneath the text.
-        // Use the cached font pool instead of allocating a new Font per Relayout: this
-        // fires on every SizeChanged during a window resize, and undisposed Fonts churn
-        // GDI handles. SubAtPt quantizes to 0.5pt steps and caches, so resizing is free.
-        _caption.Font = ScaledFonts.SubAtPt(_caption.Font, Math.Max(6f, 8f * s));
+        _caption.Font = f.Title;
         _caption.Size = new Size(0, _caption.PreferredHeight); // AutoSize refresh at the current font
         int capH = _caption.Height;
         int capGap = CardScale.L(2, s);
@@ -117,11 +120,9 @@ internal sealed class HealthCard : CardPanel, IFetchable
         _ring.Location = new Point(ringX, availTop + capH + capGap + shift);
         _ring.BringToFront();
 
-        // Centre the caption horizontally on the gauge's centre line; clamp so it can
-        // never spill past the card's right edge on very narrow cards.
-        _caption.Location = new Point(
-            Math.Min(Math.Max(0, ringX + (ringSize - _caption.Width) / 2), Math.Max(0, w - _caption.Width)),
-            availTop + shift);
+        // Centre the caption on the gauge, but never start it left of the card's padding,
+        // so it lines up with the title when it is wider than the gauge.
+        _caption.Location = new Point(Math.Max(pad, ringX + (ringSize - _caption.Width) / 2), availTop + shift);
 
         _subY = subY + shift;
         _subPad = pad;
@@ -138,13 +139,12 @@ internal sealed class HealthCard : CardPanel, IFetchable
     }
 
     /// <summary>Scans physical drives (once), orders them largest-volume first (the
-    /// storage card convention) and selects the biggest by default.</summary>
+    /// storage card convention) and selects the remembered drive, or the biggest.</summary>
     public void Populate()
     {
-        _drives.Clear();
         var found = SmartHealth.Enumerate();
         found.Sort((a, b) => b.SizeBytes.CompareTo(a.SizeBytes));
-        _drives.AddRange(found);
+        _drives = DeviceList.Promote(found, _preferred, KeyOf);
         _picker.SetItems(BuildItems(), _drives.Count > 0 ? 0 : -1);
         UpdateInfo();
     }
@@ -202,14 +202,10 @@ internal sealed class HealthCard : CardPanel, IFetchable
 
     private void OnPicked(int index)
     {
-        if (index > 0 && index < _drives.Count)
-        {
-            var d = _drives[index];
-            _drives.RemoveAt(index);
-            _drives.Insert(0, d);
-        }
+        _drives = DeviceList.Promote(_drives, index);
         _picker.SetItems(BuildItems(), 0);
         UpdateInfo();
+        DeviceChanged?.Invoke();
     }
 
     /// <summary>UI-thread entry point (kept for one-shot callers): composes the two-phase
@@ -240,7 +236,7 @@ internal sealed class HealthCard : CardPanel, IFetchable
         {
             _sub.Text = "";
             PositionSub();
-            _ring.Value = 0;
+            _ring.SetReading(null);
             return;
         }
 
@@ -251,7 +247,7 @@ internal sealed class HealthCard : CardPanel, IFetchable
         {
             _sub.Text = "no SMART data";
             PositionSub();
-            _ring.Value = 0;
+            _ring.SetReading(null);
             return;
         }
 
@@ -261,6 +257,6 @@ internal sealed class HealthCard : CardPanel, IFetchable
         if (h.HostWritesBytes is long w) parts.Add($"writes   {w / 1e12:0.##} TB");
         _sub.Text = parts.Count > 0 ? string.Join("\n", parts) : "";
         PositionSub();
-        _ring.Value = h.HealthPercent is int hp2 ? (float)Math.Clamp(hp2 / 100.0, 0.0, 1.0) : 0f;
+        _ring.SetReading(h.HealthPercent is int percent ? Percent.ToFraction(percent) : null);
     }
 }

@@ -22,6 +22,7 @@ internal sealed class CoreStrip : Control
 {
     private float[] _display = Array.Empty<float>(); // 0..1 eased values actually painted
     private float[] _target = Array.Empty<float>();  // 0..1 values the display eases toward
+    private float[] _velocity = Array.Empty<float>(); // per-bar speed, carried between readings
     private int _split;                               // bars before the P/E divider (0 = none)
     private bool _animating;
     private bool _bottomSeparator;
@@ -29,6 +30,7 @@ internal sealed class CoreStrip : Control
     // Cached brushes — allocating SolidBrush per paint every frame churns the GC.
     private readonly SolidBrush _trackBrush = new(Theme.Surface);
     private readonly SolidBrush _dividerBrush = new(Theme.Divider);
+    private readonly SolidBrush _fillBrush = new(Theme.Divider);
 
     public CoreStrip()
     {
@@ -46,7 +48,8 @@ internal sealed class CoreStrip : Control
         set { if (_bottomSeparator != value) { _bottomSeparator = value; Invalidate(); } }
     }
 
-    /// <summary>Replaces the bar set with a new load snapshot (0..100 each). The array
+    /// <summary>Replaces the bar set with a new load snapshot (percentages, 0..100
+    /// each; converted here to the 0..1 fractions the strip paints). The array
     /// length may change between calls (hardware changes); buffers grow, never shrink.</summary>
     public void SetLoads(ReadOnlySpan<float> loads, int split)
     {
@@ -54,8 +57,9 @@ internal sealed class CoreStrip : Control
         {
             Array.Resize(ref _display, loads.Length);
             Array.Resize(ref _target, loads.Length);
+            Array.Resize(ref _velocity, loads.Length);
         }
-        loads.CopyTo(_target);
+        for (int i = 0; i < loads.Length; i++) _target[i] = Percent.ToFraction(loads[i]);
         _split = split;
         _animating = true;
         Invalidate();
@@ -72,20 +76,20 @@ internal sealed class CoreStrip : Control
 
     /// <summary>Eases the displayed values toward the targets. Returns true while any
     /// bar is still moving, so the shared animation timer keeps ticking.</summary>
-    public bool Animate()
+    public bool Animate(float dt)
     {
         if (!_animating) return false;
         bool settled = true;
         for (int i = 0; i < _display.Length; i++)
         {
-            float d = _display[i] + (_target[i] - _display[i]) * 0.18f;
-            if (Math.Abs(_target[i] - d) > 0.0015f) settled = false;
-            _display[i] = d;
+            _display[i] = Motion.Glide(_display[i], _target[i], ref _velocity[i], dt);
+            if (Math.Abs(_target[i] - _display[i]) > 0.0015f || Math.Abs(_velocity[i]) > 0.01f) settled = false;
         }
         if (settled)
         {
             // Snap to the exact targets on the final frame so bars rest perfectly still.
             Array.Copy(_target, _display, _display.Length);
+            Array.Clear(_velocity);
             _animating = false;
         }
         Invalidate();
@@ -174,6 +178,8 @@ internal sealed class CoreStrip : Control
             }
         }
 
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half; // whole-pixel edges stay crisp
         for (int i = 0; i < n; i++)
         {
             int xCentered = BarLeft(i);
@@ -184,11 +190,11 @@ internal sealed class CoreStrip : Control
             float t = Math.Clamp(_display[i], 0f, 1f);
             if (t <= 0.004f) continue;
 
-            int barH = Math.Max(2, (int)Math.Round(t * (barArea - 1)) + 1);
-            if (barH > barArea) barH = barArea;
-            var fill = LoadBar.HeatColor(t);
-            using (var fb = new SolidBrush(fill))
-                g.FillRectangle(fb, xCentered, barArea - barH, barW, barH);
+            // Fractional height: the top edge is blended between pixels, so the bar glides
+            // instead of jumping a whole pixel at a time.
+            float barH = Math.Min(barArea, Math.Max(2f, t * (barArea - 1) + 1f));
+            _fillBrush.Color = LoadBar.HeatColor(t);
+            g.FillRectangle(_fillBrush, xCentered, barArea - barH, barW, barH);
         }
 
     }

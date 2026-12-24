@@ -10,8 +10,10 @@ namespace HwMonitor;
 /// latest GitHub release is strictly newer than the running app AND a downloadable
 /// .zip asset could be found on that release. <see cref="Message"/> is a short,
 /// friendly, plain-language line suitable for the Options hint label.
+/// <see cref="Sha256Url"/> points at the release's checksum asset when one exists;
+/// the installer flow verifies the downloaded zip against it before extracting.
 /// </summary>
-internal sealed record UpdateResult(bool Available, string Message, string? ZipUrl);
+internal sealed record UpdateResult(bool Available, string Message, string? ZipUrl, string? Notes = null, string? Sha256Url = null);
 
 /// <summary>
 /// "Check for updates": asks the GitHub Releases API whether the repository's latest
@@ -31,6 +33,10 @@ internal sealed record UpdateResult(bool Available, string Message, string? ZipU
 /// - The downloaded .zip is fetched over HTTPS from GitHub's official asset CDN. The
 ///   setup exe inside is unsigned, so Windows SmartScreen may still show its usual
 ///   prompt -- the same prompt the manual download flow has always shown.
+/// - Integrity (item #7, 2026-12-23): when the release publishes a *.sha256 asset, the
+///   downloaded zip is verified against it BEFORE anything is extracted or launched; a
+///   mismatch blocks the update with a friendly message. Releases without a checksum
+///   asset still update (graceful degradation) -- RELEASING.md now mandates the asset.
 /// - The installer (OrionMonitor.iss) closes running instances itself before copying
 ///   files, so launching it is the app's final act; nothing here needs to wait.
 /// </summary>
@@ -101,7 +107,7 @@ internal static class UpdateChecker
                 var zip = ExtractZipUrl(json);
                 return zip is null
                     ? new(false, $"Update available: {tag} (you have v{current}), but the release has no downloadable installer. Get it from the GitHub Releases page.", null)
-                    : new(true, $"Update available: {tag} (you have v{current}).", zip);
+                    : new(true, $"Update available: {tag} (you have v{current}).", zip, TruncateNotes(ExtractBody(json)), ExtractSha256Url(json));
             }
             return cmp == 0
                 ? new(false, $"You're up to date (v{current}).", null)
@@ -199,8 +205,59 @@ internal static class UpdateChecker
         return json.Substring(q1 + 1, q2 - q1 - 1);
     }
 
-    /// <summary>Scans the release JSON for the first asset whose browser_download_url ends in .zip.</summary>
-    private static string? ExtractZipUrl(string json)
+    /// <summary>Extracts the release "body" string (the patch notes) from the GitHub
+    /// release JSON. The body arrives as a JSON-escaped string; only the escapes GitHub
+    /// actually emits for our notes are handled (\n \r \t \" \\). Returns null when the
+    /// field is absent or null, so the caller can show the prompt without a changelog.</summary>
+    private static string? ExtractBody(string json)
+    {
+        const string key = "\"body\":";
+        int i = json.IndexOf(key, StringComparison.Ordinal);
+        if (i < 0) return null;
+        int p = i + key.Length;
+        while (p < json.Length && char.IsWhiteSpace(json[p])) p++;
+        if (p >= json.Length || json[p] != '"') return null; // null body
+        var sb = new System.Text.StringBuilder();
+        for (int q = p + 1; q < json.Length; q++)
+        {
+            char c = json[q];
+            if (c == '"') return sb.ToString();
+            if (c != '\\' || q + 1 >= json.Length) { sb.Append(c); continue; }
+            char e = json[++q];
+            switch (e)
+            {
+                case 'n': sb.Append('\n'); break;
+                case 'r': sb.Append('\r'); break;
+                case 't': sb.Append('\t'); break;
+                case 'b': sb.Append('\b'); break;
+                case 'f': sb.Append('\f'); break;
+                case '"': sb.Append('"'); break;
+                case '\\': sb.Append('\\'); break;
+                case '/': sb.Append('/'); break;
+                case 'u':
+                    if (q + 4 < json.Length && int.TryParse(json.Substring(q + 1, 4),
+                            System.Globalization.NumberStyles.HexNumber, null, out int cp))
+                    { sb.Append((char)cp); q += 4; }
+                    break;
+                default: sb.Append(e); break;
+            }
+        }
+        return null; // unterminated string — treat as absent
+    }
+
+    /// <summary>Keeps the update prompt readable: our release notes are short by rule
+    /// (RELEASING.md: 3–8 bullets), but a hand-edited GitHub body could be huge.</summary>
+    private static string? TruncateNotes(string? notes)
+    {
+        const int MaxChars = 1200;
+        if (string.IsNullOrWhiteSpace(notes)) return null;
+        notes = notes.Trim();
+        return notes.Length <= MaxChars ? notes : notes.Substring(0, MaxChars).TrimEnd() + "\u2026";
+    }
+
+    /// <summary>Scans the release JSON for asset download URLs by extension (shared by
+    /// the .zip lookup and the SHA256 checksum lookup -- one scanner, two callers).</summary>
+    private static string? ExtractAssetUrl(string json, string extension)
     {
         const string key = "\"browser_download_url\":";
         int i = 0;
@@ -211,14 +268,64 @@ internal static class UpdateChecker
             int q2 = json.IndexOf('"', q1 + 1);
             if (q2 < 0) break;
             string url = json.Substring(q1 + 1, q2 - q1 - 1);
-            if (url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return url;
+            if (url.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return url;
             i = q2 + 1;
         }
         return null;
     }
 
+    /// <summary>Scans the release JSON for the first asset whose browser_download_url ends in .zip.</summary>
+    private static string? ExtractZipUrl(string json) => ExtractAssetUrl(json, ".zip");
+
+    /// <summary>Scans the release JSON for the release's SHA256 checksum asset (*.sha256),
+    /// or null when the publisher didn't include one. Same scanner as <see cref="ExtractZipUrl"/>.</summary>
+    private static string? ExtractSha256Url(string json) => ExtractAssetUrl(json, ".sha256");
+
+    /// <summary>Computes the lowercase hex SHA256 of a local file, streaming it so even
+    /// large downloads never need to sit in memory at once.</summary>
+    internal static string ComputeSha256File(string path)
+    {
+        using var fs = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs)).ToLowerInvariant();
+    }
+
+    /// <summary>Downloads the release's *.sha256 checksum asset and verifies the already-
+    /// downloaded zip against it. Returns true when the hashes match. The asset content may
+    /// be a bare hash or "hash  filename" (sha256sum convention); the first run of 64 hex
+    /// characters is the digest either way. Throws on network failure so the caller decides
+    /// how to present it; an asset with no hex digest at all is treated as a failed
+    /// verification, not silently passed.</summary>
+    internal static async Task<bool> VerifyDownloadAsync(string sha256Url, string zipPath, CancellationToken ct)
+    {
+        string body;
+        using (var resp = await Http.GetAsync(sha256Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+        {
+            resp.EnsureSuccessStatusCode();
+            body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        body = body.Trim();
+        string? expected = null;
+        for (int i = 0; i + 64 <= body.Length; i++)
+        {
+            if (IsHexRun(body, i, 64)) { expected = body.Substring(i, 64).ToLowerInvariant(); break; }
+        }
+        if (expected is null) return false; // no hex digest in the asset -> treat as unverifiable
+        return string.Equals(expected, ComputeSha256File(zipPath), StringComparison.Ordinal);
+    }
+
+    private static bool IsHexRun(string s, int start, int len)
+    {
+        for (int i = 0; i < len; i++)
+        {
+            char c = s[start + i];
+            bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) return false;
+        }
+        return true;
+    }
+
     /// <summary>Parses a tag like "v1.2.1" (or "1.2.1", "1.2") into Major.Minor.Build. Returns null if unparseable.</summary>
-    private static Version? ParseVersion(string tag)
+    internal static Version? ParseVersion(string tag)
     {
         var t = tag.Trim();
         if (t.Length > 0 && (t[0] == 'v' || t[0] == 'V')) t = t.Substring(1);
@@ -234,7 +341,7 @@ internal static class UpdateChecker
         catch { return null; }
     }
 
-    private static int Compare(Version a, Version b)
+    internal static int Compare(Version a, Version b)
     {
         int c = a.Major.CompareTo(b.Major); if (c != 0) return c;
         c = a.Minor.CompareTo(b.Minor); if (c != 0) return c;

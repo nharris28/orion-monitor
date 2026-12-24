@@ -14,12 +14,10 @@ namespace HwMonitor;
 /// dead spot entirely (the whole button surface raises <see cref="Control.Click"/>) and
 /// lets us centre the text exactly, both horizontally and vertically, at any DPI.
 /// </summary>
-internal sealed class SegButton : Panel
+internal sealed class SegButton : PressableControl
 {
-    private string _text;
-    private readonly Action _onClick;
+    private readonly string _text;
     private bool _selected;
-    private bool _hover;
     private float _scale = 1f;
 
     /// <summary>
@@ -40,24 +38,34 @@ internal sealed class SegButton : Panel
         set { if (Math.Abs(_scale - value) > 0.0001f) { _scale = value; Invalidate(); } }
     }
 
-    public SegButton(string text, Action onClick)
-    {
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
-        BackColor = Theme.Bg;
-        Cursor = Cursors.Hand;
-        Size = new Size(UiLayout.BtnW, UiLayout.BtnH);
-        _text = text;
-        _onClick = onClick;
+    /// <summary>
+    /// Red "destructive action" styling: red outline + red label, red-tinted hover fill
+    /// (Theme.Danger / Theme.DangerTint). Used by the single destructive control in the
+    /// app (Restore Defaults) so danger reads consistently without per-site literals.
+    /// </summary>
+    public bool Danger { get; set; }
 
-        Click += (s, e) => _onClick();
-        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
+    public SegButton(string text, Action onClick) : base(text, new Size(UiLayout.BtnW, UiLayout.BtnH), onClick)
+    {
+        _text = text;
     }
 
     public void SetSelected(bool sel)
     {
         _selected = sel;
         Invalidate();
+    }
+
+    /// <summary>
+    /// The width this button needs at the given scale: its label at the natural size
+    /// plus comfortable padding. The settings layout uses this to right-align control
+    /// clusters (Win11 preference rows) instead of stretching buttons edge to edge.
+    /// </summary>
+    internal int NaturalWidth(float scale)
+    {
+        float pt = 9.5f * (scale > 0.2f ? scale : 1f);
+        var font = OptionsFonts.FitFont(_text, pt, int.MaxValue, bold: false);
+        return TextRenderer.MeasureText(_text, font).Width + 32;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -69,17 +77,18 @@ internal sealed class SegButton : Panel
         g.FillRectangle(Gfx.Brush(Surface), ClientRectangle);
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fill = _selected ? Theme.Surface : (_hover ? Theme.Hover : Surface);
-        Color pen  = _selected ? Theme.Lo : Theme.Line;
-        using (var path = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 8f))
+        // Selected = accent-tinted fill + accent outline + Hi text (Fluent-style choice).
+        Color fill = _selected ? Theme.AccentTint : (Hovered ? (Danger ? Theme.DangerTint : Theme.Hover) : Surface);
+        Color pen  = _selected || KeyboardFocused ? Theme.Accent : (Danger ? Theme.Danger : Theme.Line);
+        using (var path = ChipPath(8f))
         {
             g.FillPath(Gfx.Brush(fill), path);
-            g.DrawPath(Gfx.Pen(pen, 1f), path);
+            g.DrawPath(Gfx.Pen(pen, KeyboardFocused ? 2f : 1f), path);
         }
 
         // Centre the label text exactly within the button (both axes), DPI-aware.
         // The font scales with the button so text stays proportionate when the window resizes.
-        Color fg = _selected ? Theme.Hi : Theme.Md;
+        Color fg = _selected ? Theme.Hi : (Danger ? Theme.Danger : Theme.Md);
         float pt = 9.5f * (TextScale > 0.2f ? TextScale : 1f);
         // Width-fit the label: at narrow window sizes the segmented buttons share the row
         // and shrink, so a fixed font would clip the text. FitFont shrinks it just enough

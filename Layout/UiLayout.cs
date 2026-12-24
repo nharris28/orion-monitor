@@ -31,21 +31,17 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
     internal const int Sub3Top    = 106; // initial default Y for the third sub-label
     internal const int SubHeight  = 26;  // initial default sub-label box height
     internal const int IoBlockHeight = 42; // storage read/write block: two right-aligned lines (read above, write below)
-    internal const int RingTop    = 102; // usage ring Y — below the 30 pt temp text and sub-labels with clearance
+    internal const int RingTop    = 102; // usage ring's initial Y; PlaceRing sets the live position
     internal const int RingSize   = 61;  // usage ring width/height (CPU/RAM/GPU/storage temp cards) — +5% per user request
     internal const int RingSizeStorage = 58; // Drive Health card hero gauge base size only (temp cards now all use RingSize)
+    internal const int HeroMin = 14;         // smallest headline height
+    internal const float SubMinPt = 4f;      // smallest sub-label size, for extremely short cards only
+    internal const float HeroShare = 0.45f; // share of a short card's body the temperature takes; its ring gets the rest
     internal const int BarHeight  = 12;  // temperature bar height — tall enough that the pill end-caps render as clean, symmetric semicircles at every DPI
-    // (kept as a fallback; live placement is done by PlaceRing below)
 
     internal const int BarBottom  = 20;  // distance from card bottom to the bar
     internal const float CardRadius = 12f; // card corner radius
 
-    // Places the usage ring directly below the temperature label at a FIXED horizontal
-    // position (the card's content padding), sized to fit the gap between the label's real
-    // bottom edge and the bar's top edge.
-    // Deriving the position from the actual control heights (not fixed constants) keeps the
-    // ring unclipped and non-overlapping at every DPI scale and every card size, while the
-    // fixed X means it never shifts as the reading's digit width changes.
     /// <summary>
     /// DPI-aware box height and line pitch for a sub-label of the given font.
     /// The font's real pixel height already reflects both the card scale (the font is
@@ -76,73 +72,82 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
     internal static int TitleBandH(float s, Font titleFont) =>
         Math.Max(CardScale.L(20, s), titleFont.Height + 2);
 
-    internal static void PlaceRing(Control ring, Control tempLabel, Control bar, float scale = 1f, int baseSize = RingSize)
+    /// <summary>
+    /// Places a temperature with its usage ring directly below it. The stack
+    /// title → temp → ring → bar always fits: on a short card the number moves up toward the
+    /// title and shrinks, so the ring keeps its place.
+    /// </summary>
+    internal static void PlaceGauge(Label big, UsageRing ring, int titleBottom, LoadBar bar, float s, int pad)
     {
-        int gap = CardScale.L(4, scale);
-        int top = tempLabel.Bottom + gap;
-        int room = bar.Top - top - gap;
-        int maxSize = CardScale.L(baseSize, scale);
-        int size = Math.Min(maxSize, Math.Max(20, room));
-        ring.Size = new Size(size, size);
-        // The ring's horizontal position is FIXED at the card's content padding: it never
-        // moves when the temperature reading changes. Centring it on the digits made the
-        // gauge slide sideways whenever the number's width changed (9° -> 52° -> –), which
-        // the user asked to eliminate. Left-anchoring to the padding also keeps every card's
-        // gauge at the same offset, so the row reads as a consistent column.
-        int padX = CardScale.L(Padding, scale);
-        ring.Location = new Point(padX, top);
+        var full = ScaledFonts.Get(s).Big;
+        int gap = CardScale.L(4, s);
+        int ringWant = CardScale.L(RingSize, s);
+        int top = CardScale.L(BigTempTop, s);
+        int wantStack = full.Height + ringWant + gap;
+        if (bar.Top - top < wantStack)
+            top = Math.Max(titleBottom + CardScale.L(2, s), Math.Min(top, bar.Top - wantStack));
+
+        int budget = Math.Max(0, bar.Top - top - gap);
+        big.Font = budget < full.Height + ringWant ? FitHero((int)(budget * HeroShare), s, exact: false) : full;
+        big.Location = new Point(pad, top);
+        PlaceRing(ring, big, bar, s);
+    }
+
+    /// <summary>
+    /// Places the usage ring below the temperature, sized to the gap above the bar. Its left
+    /// edge is fixed at the card's padding, so it never slides as the digits change and every
+    /// card's ring lines up. Also run on each reading, since the label can resize itself.
+    /// </summary>
+    internal static void PlaceRing(UsageRing ring, Label big, LoadBar bar, float s)
+    {
+        int gap = CardScale.L(4, s);
+        int top = big.Bottom + gap;
+        int size = Math.Min(CardScale.L(RingSize, s), Math.Max(20, bar.Top - top - gap));
+        ring.Bounds = new Rectangle(CardScale.L(Padding, s), top, size, size);
         ring.BringToFront();
     }
 
     /// <summary>
-    /// Places the big temperature label so the vertical stack title → temp → ring → bar
-    /// always fits, even when a card is very wide and short (many cards in a small window).
-    /// When the space between the title and the temperature bar is too tight for the full
-    /// size font, the label is pulled up toward the title and its font is shrunk to fit,
-    /// so the ring below it keeps a real size instead of collapsing.
+    /// Places a headline number that has no ring (clock speed, watts) between the title and
+    /// <paramref name="bottom"/>. It keeps its full size whenever that fits and never eats
+    /// the <paramref name="reserveBelow"/> px its card needs beneath it. When something shares
+    /// its row, <paramref name="maxWidth"/> caps the width.
     /// </summary>
-    internal static void FitBigTemp(Label big, int titleBottom, int barTop, float s, int pad, bool reserveRing = true, int reserveBelow = 0)
+    internal static void PlaceHero(Label big, int titleBottom, int bottom, float s, int pad, int reserveBelow = 0, int maxWidth = int.MaxValue)
     {
-        var f = ScaledFonts.Get(s);
-        int gap = CardScale.L(4, s);
-        int fontWant = f.Big.Height;
-        int ringWant = reserveRing ? CardScale.L(RingSize, s) : 0;
-        int fontFloor = CardScale.L(14, s);
+        int limit = bottom - CardScale.L(4, s) - reserveBelow;
+        int bandTop = titleBottom + CardScale.L(2, s);
+        var font = FitHero(limit - bandTop, s);
+        int fullH = font.Height;
+        string widest = WidestDigits(big.Text);
+        for (int px = font.Height - 1; px >= CardScale.L(HeroMin, s) && TextRenderer.MeasureText(widest, font).Width > maxWidth; px--)
+            font = FitHero(px, s);
+        // Narrowing keeps the number centred where the full-size one would be.
+        int top = Math.Max(bandTop, Math.Min(CardScale.L(BigTempTop, s), limit - fullH));
+        big.Font = font;
+        big.Location = new Point(pad, top + (fullH - font.Height) / 2);
+    }
 
-        // Preferred Y; if the card is too short to fit font + ring below it, pull the
-        // temperature up toward the title to reclaim the dead space.
-        int top = CardScale.L(BigTempTop, s);
-        int wantStack = fontWant + ringWant + gap;
-        if (barTop - top < wantStack)
-        {
-            int tightTop = titleBottom + CardScale.L(2, s);
-            top = Math.Max(tightTop, Math.Min(top, barTop - wantStack));
-        }
+    /// <summary>The text with every digit as wide as a digit can be. Layouts measure this, so
+    /// nothing resizes or moves as a live number changes.</summary>
+    internal static string WidestDigits(string text) => string.Concat(text.Select(c => char.IsDigit(c) ? '8' : c));
 
-        // Split the remaining budget: the ring gets priority, the font shrinks to fit.
-        // The ~45% rule keeps the ring readable on wide-and-short cards (7+ cards in a
-        // small window), but the hero must never be SMALLER than the space that genuinely
-        // remains after the ring's reservation — a wider card fills more space, it never
-        // shrinks the hero below what would actually fit.
-        int budget = Math.Max(0, barTop - top - gap);
-        if (reserveBelow > 0)
-        {
-            // Caller guarantees a band of reserveBelow px below the hero (e.g. the power
-            // card's chart). The hero must NEVER eat that band: shrink it by its REAL
-            // rendered height (BigFit's 0.5pt quantization can overshoot the request by a
-            // pixel or two) until it fits the allowance.
-            big.Font = FitHeroWithin(budget - reserveBelow, fontWant, fontFloor, f.Big);
-        }
-        else if (budget < fontWant + ringWant)
-        {
-            int fontPx = Math.Min(fontWant, Math.Max(fontFloor, (int)(budget * 0.45f)));
-            big.Font = ScaledFonts.BigFit(f.Big, fontPx);
-        }
-        else
-        {
-            big.Font = f.Big;
-        }
-        big.Location = new Point(pad, top);
+    /// <summary>The largest size, up to the given sub-label font, at which one line fits the width.</summary>
+    internal static Font FitSubWidth(Font sub, string text, int maxWidth)
+    {
+        var font = sub;
+        for (float pt = sub.SizeInPoints - 0.5f; pt >= SubMinPt && TextRenderer.MeasureText(text, font).Width > maxWidth; pt -= 0.5f)
+            font = ScaledFonts.SubAtPt(sub, pt);
+        return font;
+    }
+
+    /// <summary>The headline font at this card scale, shrunk only if the height demands it.</summary>
+    private static Font FitHero(int heightBudget, float s, bool exact = true)
+    {
+        var full = ScaledFonts.Get(s).Big;
+        int floor = CardScale.L(HeroMin, s);
+        return exact ? FitHeroWithin(heightBudget, full.Height, floor, full)
+                     : ScaledFonts.BigFit(full, Math.Min(full.Height, Math.Max(floor, heightBudget)));
     }
 
     /// <summary>
@@ -177,7 +182,7 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
     /// </summary>
     internal static (Font font, int boxH, int pitch) FitSubStack(Font sub, int availableH, int lines = 3)
     {
-        int gaps = Math.Max(1, lines - 1);
+        int gaps = lines - 1;
         if (availableH <= 0) return (sub, 0, 0);
         var (boxH0, pitch0) = SubMetrics(null!, sub);
         if (gaps * pitch0 + boxH0 <= availableH) return (sub, boxH0, pitch0);
@@ -196,7 +201,7 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
         // spilling past its edge. Lines nearly touch, but nothing is ever clipped.
         var fMin = ScaledFonts.SubAtPt(sub, 4f);
         var (bMin, pMin) = SubMetrics(null!, fMin);
-        int tightPitch = Math.Min(pMin, Math.Max(0, (availableH - bMin) / gaps));
+        int tightPitch = Math.Min(pMin, Math.Max(0, (availableH - bMin) / Math.Max(1, gaps)));
         return (fMin, bMin, tightPitch);
     }
 
@@ -269,7 +274,8 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
 
         int bh = CardScale.L(BarHeight, s);
         int barTop = ch - CardScale.L(8, s) - bh;
-        FitBigTemp(big, CardScale.L(TitleTop, s) + UiLayout.TitleBandH(s, f.Title), barTop, s, pad);
+        bar.Bounds = new Rectangle(pad + 2, barTop, cw - (pad + 2) * 2, bh);
+        PlaceGauge(big, ring, title.Bottom, bar, s, pad);
 
         int subY = CardScale.L(Sub1Top, s);
         // Solve the font AND the placement metrics together so the three lines can never
@@ -283,31 +289,44 @@ internal static partial class UiLayout // named UiLayout to avoid colliding with
         sub2.Bounds = new Rectangle(pad, subY + subPitch, cw - pad * 2, subBoxH);
         sub3.Bounds = new Rectangle(pad, subY + 2 * subPitch, cw - pad * 2, subBoxH);
 
-        bar.Bounds = new Rectangle(pad + 2, barTop, cw - (pad + 2) * 2, bh);
-
         // RAM slot population map (RAM card only): fills the dead zone to the RIGHT
-        // of the temperature readout — from just past the widest temp digits (and
-        // always clear of the ring, whose X is fixed at the padding and whose width
-        // never exceeds the scaled RingSize) to the right padding, spanning the
-        // sub-label band down to the bar. Hidden on pathologically small cards.
+        // of the temperature and its ring (clear of the full ring width, so the map doesn't
+        // shift as the ring's size changes), spanning the sub-label band down to the bar.
+        // Hidden on pathologically small cards.
         if (slots != null)
         {
             slots.Font = f.Sub;
-            int left = Math.Max(big.Right, pad + CardScale.L(UiLayout.RingSize, s)) + CardScale.L(12, s);
+            int left = Math.Max(big.Right, pad + CardScale.L(RingSize, s)) + CardScale.L(12, s);
             int bottom = barTop - CardScale.L(4, s);
             int w = cw - pad - left, h = bottom - subY;
             slots.Visible = w > 40 && h > 8;
             slots.Bounds = new Rectangle(left, subY, Math.Max(0, w), Math.Max(0, h));
         }
 
-        PlaceRing(ring, big, bar, s);
     }
 
     // ---- main form ----
     internal const int Margin  = 16;    // panel outer margin
     internal const int Gap     = 14;    // gap between cards
-    internal const int HeaderH = 52;    // header height
+    internal const int IconBtn = 28;    // header/footer icon button (100% DPI reference)
+    internal const int HeaderH = 52;    // header height (100% DPI reference)
     internal const int CollapsedHeaderH = 24; // height of the header strip when collapsed (just the chevron button)
-    internal const int FooterH = 34;    // footer height
+    internal const int FooterH = 34;    // footer height (100% DPI reference)
+
+    // ---- DPI-scaled form chrome ----
+    // The header/footer strips and their icon buttons (+, padlock, "?", gear) are laid
+    // out in PHYSICAL pixels, so on a high-DPI display they render visibly smaller than
+    // the card content beside them unless every chrome dimension derives from one scale
+    // factor. These helpers are the single source of truth for that factor — both
+    // MainForm.LayoutUi and LayoutMonitorPanel use them, so the values can never drift.
+
+    /// <summary>Chrome scale factor: 1.0 at 96 DPI, proportional above, capped at 2.0.</summary>
+    internal static float ChromeScale(int dpi) => dpi <= 0 ? 1f : Math.Clamp(dpi / 96f, 1f, 2f);
+    /// <summary>Physical size of the header/footer icon buttons (28 px at 100%).</summary>
+    internal static int IconBtnPx(float scale) => (int)Math.Round(IconBtn * scale);
+    /// <summary>Header strip height at the given chrome scale (52 px at 100%).</summary>
+    internal static int HeaderHFor(float scale) => (int)Math.Round(HeaderH * scale);
+    /// <summary>Footer strip height at the given chrome scale (34 px at 100%).</summary>
+    internal static int FooterHFor(float scale) => (int)Math.Round(FooterH * scale);
 
 }

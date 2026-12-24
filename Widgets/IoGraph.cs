@@ -43,6 +43,10 @@ internal sealed class IoGraph : Control
     public Func<double, string>? AxisLabel { get; set; }
     public Font AxisFont { get; set; } = null!;
 
+    /// <summary>Smallest size the graph can draw in. Cards use the same numbers to decide
+    /// whether to show it, so a drawable graph is never hidden.</summary>
+    internal const int MinPaintW = 24, MinPaintH = 14;
+
     private float[] _read;
     private float[] _write;
     private int _head;      // next slot to write (ring index)
@@ -73,7 +77,7 @@ internal sealed class IoGraph : Control
         get => _capacity;
         set
         {
-            int newCap = Math.Clamp(value, 5, 300);
+            int newCap = Settings.ClampGraphWindow(value);
             if (newCap == _capacity) return;
 
             // Re-anchor the most-recent min(count, newCap) samples into a fresh buffer so
@@ -134,7 +138,7 @@ internal sealed class IoGraph : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         int w = ClientSize.Width, h = ClientSize.Height;
-        if (w < 24 || h < 14 || _count < 2)
+        if (w < MinPaintW || h < MinPaintH || _count < 2)
         {
             // Not enough room or data yet: just a faint baseline so the area reads as "empty".
             if (w > 10 && h > 10)

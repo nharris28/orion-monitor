@@ -117,12 +117,13 @@ internal sealed class LoadBar : Control
     }
 
     /// <summary>Nudges the animated display toward the target. Returns true if still animating.</summary>
-    public bool Animate()
+    public bool Animate(float dt)
     {
         double diff = _target - _display;
-        if (Math.Abs(diff) < 0.001) { _display = _target; return false; }
-        _display += diff * 0.18;
-        Invalidate();
+        if (Math.Abs(diff) < 0.001) { _display = _target; Invalidate(); return false; }
+        _display = Motion.Ease(_display, _target, dt);
+        // Repaint only when the edge has moved by at least one supersampled pixel.
+        if (Math.Abs(_display - _painted) * Width * SS >= 1) Invalidate();
         return true;
     }
 
@@ -135,8 +136,11 @@ internal sealed class LoadBar : Control
     private SolidBrush? _trackBrush;
     private LinearGradientBrush? _gradBrush;
 
+    private double _painted; // the value last drawn
+
     protected override void OnPaint(PaintEventArgs e)
     {
+        _painted = _display;
         int w = Width, h = Height;
         if (w <= 0 || h <= 0) return;
         var g = e.Graphics;

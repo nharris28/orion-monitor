@@ -124,3 +124,56 @@ queries off the UI thread (NetworkCard, HealthCard, DriveSelector now implement 
    one-shot UI-thread callers (unit change, QA). Do not re-inline those bodies into callers.
 5. **UI-affine enumeration stays on the UI thread.** `RebuildFetchTargets()` walks the control tree
    under `_fetchGate`; the background thread only snapshots the array. Keep it that way.
+
+## Audit Protocol IV — added 2026-12-23 after the Arrow Lake P/E divider bug
+The friend's Core Ultra 7 265KF (Arrow Lake, no HT) lost the divider hump while the P/E detail line
+still rendered. Root cause was a classic pleiotropy trap: two independent code paths computed the same
+fact (hybrid P/E split) — `CoresHybrid` from thread topology and `ClocksHybrid` from sensor-name
+parsing — and they diverged on hardware with a different topology. New standing checks:
+
+16. **Derived facts have exactly one source of truth.** Classification flags (hybrid split, core type,
+    tier counts) must be computed ONCE and stored in a single snapshot field. Every visual element that
+    must agree (title, detail line, divider, strip colors) reads that one field. If two code paths
+    compute the same fact, unify them BEFORE adding any feature that depends on it — divergence is not
+    a matter of if but of which platform triggers it first.
+17. **Topology heuristics must not assume one vendor/driver's naming or topology.** Sensor-name parsing
+    (`ParseCoreIndex`, `CountFasterTier`) has now been exercised on: HT Intel (12th–14th gen),
+    non-HT Intel (Arrow Lake), and AMD. When touching sensor-name parsing or classification, enumerate
+    all three families in the failure scenarios: per-thread naming, per-core naming, and nameless/sparse
+    sensors. A heuristic that "works" only because key names accidentally collide (P #1 merging with
+    E #1) is fragile by construction.
+18. **Verify the fix on the failing hardware class, not just the passing one.** The divider bug was only
+    reproducible on Arrow Lake; QA on 14700K proves the non-regression path but says nothing about
+    the fix itself. When a bug is platform-specific, the fix is unverified until the affected platform
+    (or a test build the friend runs) confirms it. Track unverified platform paths explicitly until
+    closed — do not let "builds clean" stand in for "works on the machine that reported the bug."
+
+## Deep Audit Protocol V — Nick's standing production-audit protocol (added 2026-12-24)
+Nick keeps an external reviewer run this exact protocol against each release. To shrink that gap, this
+audit is now a STANDING OPTION: run it at every release candidate, and whenever Nick asks or a
+sweep feels due. The protocol (quoted, kept verbatim as the source of truth):
+- **Trace Execution & State:** trace data flow input→output step-by-step; explicitly track variable
+  mutations, asynchronous state changes, and side effects across function boundaries. Resolve every
+  path/variable/default to what it will actually be at runtime — do not trust names or comments.
+  Walk through first run, second run, restart, failure of each external call, slow responses, and two
+  copies running at once.
+- **Check High-Probability Failure Modes:** Boundary & Edge Cases (empty arrays/strings, null, 0,
+  negative numbers, off-by-one loop bounds, integer overflow); Concurrency & Async (unawaited tasks,
+  race conditions, stale closures, deadlocks, shared mutable state); Resource & Error Handling
+  (uncaught exceptions, silent try/catch failures, unclosed handles/sockets, memory leaks); Type &
+  Contract Mismatches (implicit coercion, incorrect assumptions about external API shapes, broken
+  invariants).
+- **Required Output Format:** every finding tagged [CRITICAL]/[HIGH]/[MEDIUM]/[LOW] with exact
+  Location (function + lines), Failure Scenario (exact input/sequence that triggers it), Root Cause
+  (1–2 sentences), Minimal Fix (targeted change only, no unrelated refactoring).
+- **Strict Constraints:** no style preferences/formatting nitpicks unless they cause a runtime bug;
+  don't invent bugs — if the code is solid in an area, list the verified edge cases and stop;
+  try to DISPROVE each finding before reporting it; unproven suspicions go under "Needs verification"
+  with how to test them.
+- **Cohesion checks:** does each function/module have one clear job? do all paths that do the same
+  thing behave the same way (arguments, config, logging, error handling)? where is logic duplicated
+  and could the copies drift apart? do comments/names/messages match what the code does?
+- **Report order:** 1. Confirmed bugs (most severe first), 2. Cohesion/design problems, 3. Needs
+  verification (with how to test).
+19. **Every audit finding becomes either a fix or a rule.** Same as rule 9: a finding with no
+    implementation and no open-work entry is theater. The Deep Audit runs at every release candidate.

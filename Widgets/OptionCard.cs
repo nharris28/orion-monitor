@@ -23,6 +23,19 @@ internal sealed class OptionCard : CardPanel
     /// <summary>The rows to lay out, top to bottom. Each row's controls share one Y line.</summary>
     internal IReadOnlyList<Control[]> Rows => _rows;
 
+    /// <summary>
+    /// Y positions (card client coords) of the hairline dividers, recorded by the
+    /// layout pass on every resize and painted here. Empty until the first layout.
+    /// </summary>
+    internal int[] DividerYs = Array.Empty<int>();
+
+    /// <summary>
+    /// Marks a hairline divider between the surrounding rows. A divider row holds no
+    /// controls and no height; <see cref="UiLayout.LayoutOptionCard"/> records its Y
+    /// position and <see cref="OptionCard.OnPaint"/> paints the line.
+    /// </summary>
+    internal void AddDividerRow() => _rows.Add(Array.Empty<Control>());
+
     /// <summary>Small title drawn at the card's top-left (same style as the monitor card titles). Setting it repaints the card.</summary>
     internal string Title
     {
@@ -50,11 +63,21 @@ internal sealed class OptionCard : CardPanel
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        int pad = CardScale.L(UiLayout.Padding, _textScale);
+
+        // Hairline dividers between grouped preference rows. Positions are recorded
+        // by the layout pass; the line sits centred in the gap above its row.
+        if (DividerYs.Length > 0)
+        {
+            int lineW = Math.Max(1, Width - pad * 2);
+            for (int i = 0; i < DividerYs.Length; i++)
+                e.Graphics.FillRectangle(Gfx.Brush(Theme.Line), pad, DividerYs[i], lineW, 1);
+        }
+
         if (string.IsNullOrEmpty(_title)) return;
 
         // Same title font as the monitor cards (ScaledFonts caches one set per scale step).
         var f = ScaledFonts.Get(_textScale > 0.2f ? _textScale : 1f);
-        int pad = CardScale.L(UiLayout.Padding, _textScale);
         TextRenderer.DrawText(e.Graphics, _title, f.Title,
             new Rectangle(pad, CardScale.L(UiLayout.TitleTop, _textScale),
                           Math.Max(1, Width - pad * 2), f.Title.Height),

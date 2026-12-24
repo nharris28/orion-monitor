@@ -31,6 +31,9 @@ internal sealed class PowerCard : CardPanel
     /// measurement — labelled "misc ≈60 W" on the strip so the estimate is visible.</summary>
     internal const int RestAllowance = 60;
 
+    private const float LegendShare = 0.40f; // most of the card's height the legend may use, line spacing included
+    private const float ChartShare = 0.34f;  // share of the body kept for the chart under the total
+
     /// <summary>Separator between strip items — the app's " · " rhythm. Defined once so
     /// the text builder and the dot measurer can never drift apart.</summary>
     private const string StripSep = "   ·   ";
@@ -79,9 +82,9 @@ internal sealed class PowerCard : CardPanel
         _title = new Label { Text = "Power", AutoSize = false, Font = new Font(Theme.LightFace, 15f), ForeColor = Theme.Lo, BackColor = Theme.Card };
         Controls.Add(_title);
 
-        _glyph = new Glyph { Kind = GlyphKind.Bolt, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), BackColor = Theme.Card, Interactive = true };
+        _glyph = new Glyph { Kind = GlyphKind.Bolt, Size = new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), BackColor = Theme.Card };
         Controls.Add(_glyph);
-        _glyph.Click += (s, e) => ToggleLegend();
+        _glyph.MakeButton("Show or hide the power legend", ToggleLegend);
         HelpTips.Register(_glyph, "Power draw — CPU package, each internal GPU's board power, and an estimated allowance for board/RAM/drives/fans. Click the bolt to hide or show the legend strip");
 
         _big = new Label { Text = "–", AutoSize = true, Font = new Font(Theme.LightFace, Theme.BigTempPt), ForeColor = Theme.Hi, BackColor = Theme.Card };
@@ -132,11 +135,13 @@ internal sealed class PowerCard : CardPanel
         _title.Bounds = new Rectangle(pad, CardScale.L(UiLayout.TitleTop, s),
             Math.Max(80, w - pad * 2 - ggw - CardScale.L(12, s)), UiLayout.TitleBandH(s, f.Title));
 
-        _strip.Font = f.Sub;
+        // The legend takes a bounded share of the card, so it can never squeeze the total or
+        // the chart on short cards and high-DPI displays.
+        _strip.Font = UiLayout.FitSubStack(f.Sub, (int)(h * LegendShare), lines: 2).font;
         // Legend dot metrics: size = 50% of one text line (the network card's user-tuned
         // rule), gap = the storage card's dot rhythm. Derived from the font, never magic,
         // so everything scales together.
-        int lineH = Math.Max(1, TextRenderer.MeasureText("0", f.Sub, Size.Empty, TextFormatFlags.NoPadding).Height);
+        int lineH = Math.Max(1, TextRenderer.MeasureText("0", _strip.Font, Size.Empty, TextFormatFlags.NoPadding).Height);
         _dotG = Math.Max(1, lineH / 2);
         _dotGap = CardScale.L(5, s);
         AnchorFooter();
@@ -167,14 +172,13 @@ internal sealed class PowerCard : CardPanel
         // grants one it can't render.
         int gap = Math.Max(2, CardScale.L(2, s));
         int minBand = CardScale.L(PowerStack.MinPaintH, s) + gap;
+        int chartBand = Math.Max(minBand, (int)((stripTop - _title.Bottom) * ChartShare));
 
         // Big estimate number sits between the title band and the chart, shrinking to
         // fit short cards exactly like every other card's hero number (no ring here).
-        // reserveBelow guarantees the chart's minimum band is NEVER eaten by the hero:
-        // FitBigTemp shrinks the hero (never below the shared 14 px floor) until its real
-        // rendered height leaves at least minBand below it, so the chartOn cutoff below can
-        // only fail on the width check or on cards too short even for the floor + minBand.
-        UiLayout.FitBigTemp(_big, _title.Bottom, stripTop - CardScale.L(4, s), s, pad, reserveRing: false, reserveBelow: minBand);
+        // reserveBelow keeps the chart's band clear, so the total and the chart both stay
+        // readable at every card size.
+        UiLayout.PlaceHero(_big, _title.Bottom, stripTop, s, pad, reserveBelow: chartBand);
 
         // The stacked-area chart fills everything between the big number and the strip,
         // edge to edge — the same "chart IS the body" treatment the network card uses.

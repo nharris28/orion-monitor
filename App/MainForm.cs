@@ -32,6 +32,7 @@ public sealed partial class MainForm : Form, IMessageFilter
     private Panel _monitorPanel = null!;
     private NotifyIcon? _trayIcon;
     private TempTrayIcon? _cpuTray, _gpuTray;
+    private Rectangle _lastNormalBounds; // last non-maximized window placement; saved on exit so the next session reopens here
 
     public MainForm()
     {
@@ -72,6 +73,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         // their default unpositioned state until the user resized the window (100%-scale
         // machines never got the DPI-scaling size event that masked this on others).
         LayoutUi();
+        RestoreSavedWindowPosition(); // reopen where the user last closed the window (item #4, 2026-12-23); invalid/absent -> stays CenterScreen
+        // Track the last NORMAL (non-maximized) placement: if the app is closed while
+        // maximized, we still remember where the window sits when it is restored.
+        Resize += (s, e) => { if (WindowState == FormWindowState.Normal) _lastNormalBounds = Bounds; };
         SetupTrayIcon();      // system-tray icon: the anchor for "start minimized to tray"
         SetupTempTrayIcons(); // per-component tray icons showing live, heat-coloured temps
         if (Settings.GetStartMinimized())
@@ -128,7 +133,39 @@ public sealed partial class MainForm : Form, IMessageFilter
         // Close the Settings window (if open) so it can't outlive its owner form.
         try { _settingsWindow?.Close(); } catch { }
         _settingsWindow = null;
+        // Persist the window placement for the next session (item #4). Only the last
+        // NORMAL bounds are stored, so closing while maximized never freezes a
+        // full-screen window into the restored state.
+        try
+        {
+            var b = WindowState == FormWindowState.Normal ? Bounds : _lastNormalBounds;
+            if (b.Width > 0 && b.Height > 0)
+                Settings.SetWindowBounds($"{b.X},{b.Y},{b.Width},{b.Height}");
+        }
+        catch { }
         base.OnFormClosing(e);
+    }
+
+    // ---------------- window placement persistence (item #4) ----------------
+
+    /// <summary>Restores the window position/size persisted by Settings. Saved bounds are
+    /// physical pixels; anything malformed, smaller than MinimumSize, or entirely off every
+    /// attached monitor (setup changed between sessions) is ignored and the window opens
+    /// centered instead. Mixed-DPI shifts are tolerated by the same validation.</summary>
+    private void RestoreSavedWindowPosition()
+    {
+        var saved = Settings.GetWindowBounds();
+        if (string.IsNullOrWhiteSpace(saved)) return;
+        var parts = saved.Split(',');
+        if (parts.Length != 4) return;
+        if (!int.TryParse(parts[0], out int x) || !int.TryParse(parts[1], out int y) ||
+            !int.TryParse(parts[2], out int w) || !int.TryParse(parts[3], out int h)) return;
+        if (w < MinimumSize.Width || h < MinimumSize.Height) return;
+        var virtualScreen = Screen.GetBounds(new System.Drawing.Point(0, 0)); // union of all monitors
+        if (!virtualScreen.IntersectsWith(new Rectangle(x, y, w, h))) return; // no monitor there anymore
+        StartPosition = FormStartPosition.Manual;
+        try { Bounds = new Rectangle(x, y, w, h); }
+        catch { StartPosition = FormStartPosition.CenterScreen; }
     }
 
     // ---------------- system tray ----------------
@@ -186,20 +223,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         e.Graphics.FillRectangle(b, ClientRectangle);
     }
 
-    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
-
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try
-        {
-            int useDark = 1;
-            DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
-        }
-        catch { }
+        DarkTitleBar.Apply(this);
     }
 
     // ---------------- ui ----------------
@@ -237,10 +264,10 @@ public sealed partial class MainForm : Form, IMessageFilter
         // last time is restored exactly. Drag/swap handling is driven by the
         // application-wide message filter (see MainForm.Cards.cs), which sees every
         // raw mouse message in the app's queue — no per-control wiring, no dead spots.
-        foreach (string id in _cardOrder) CreateAndRegisterCard(id);
+        CreateSavedCards();
 
         _monitorPanel.Controls.Add(_footerLine = new Panel { BackColor = Line, Height = 1 });
-        _monitorPanel.Controls.Add(_footerLeft = new Label { Text = "", AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg });
+        _monitorPanel.Controls.Add(_footerLeft = new Label { Text = _footerSummary, AutoSize = true, Font = new Font("Segoe UI", 8.5f), ForeColor = Lo, BackColor = Bg });
         // Lock icon button (footer, bottom-right): closed padlock = cards locked, open
         // padlock = move mode on. Toggling lets the user drag any card onto another slot;
         // the two cards swap places and the order is remembered.
@@ -272,9 +299,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         sub2 = MakeSubLabel(); sub2.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub2Top, card.Width - 28, UiLayout.SubHeight);
         sub3 = MakeSubLabel(); sub3.Bounds = new Rectangle(UiLayout.Padding, UiLayout.Sub3Top, card.Width - 28, UiLayout.SubHeight);
         bar = new LoadBar { Height = UiLayout.BarHeight, Width = card.Width - 32, Location = new Point(UiLayout.Padding + 2, card.Height - UiLayout.BarBottom) };
-        // Ring positioned directly below the temperature number, centred on the number's
-        // centre line; PlaceRing derives its Y from the label's real rendered height so it
-        // never overlaps or clips at any DPI scale, and Apply re-centres it on every tick.
+        // Initial position only: ScaleCard places the ring through UiLayout.PlaceGauge.
         ring = new UsageRing { Size = new Size(UiLayout.RingSize, UiLayout.RingSize), Location = new Point(UiLayout.Padding, UiLayout.RingTop) };
         var ringRef = ring;
 
@@ -332,9 +357,11 @@ public sealed partial class MainForm : Form, IMessageFilter
     // (just the thin strip with the chevron). The choice is persisted so the app
     // reopens however the user left it. Cards reflow automatically because their
     // bounds derive from the monitor panel, which is positioned below the header.
-    private void ToggleHeaderCollapse()
+    private void ToggleHeaderCollapse() => SetHeaderCollapsed(!_headerCollapsed);
+
+    private void SetHeaderCollapsed(bool collapsed)
     {
-        _headerCollapsed = !_headerCollapsed;
+        _headerCollapsed = collapsed;
         _chevronBtn.SetCollapsed(_headerCollapsed);
         Settings.SetHeaderCollapsed(_headerCollapsed);
         LayoutUi();
@@ -346,7 +373,11 @@ public sealed partial class MainForm : Form, IMessageFilter
 
         int w = ClientSize.Width;
         int h = ClientSize.Height;
-        int headerH = _headerCollapsed ? UiLayout.CollapsedHeaderH : UiLayout.HeaderH;
+        // Chrome (header/footer strips + icon buttons) scales with DPI so it matches
+        // the card content beside it at any display scaling — single source of truth
+        // lives in UiLayout.ChromeScale / IconBtnPx / HeaderHFor / FooterHFor.
+        float chrome = UiLayout.ChromeScale(DeviceDpi);
+        int headerH = _headerCollapsed ? UiLayout.CollapsedHeaderH : UiLayout.HeaderHFor(chrome);
 
         // header (hidden while collapsed; the chevron button stays visible)
         bool hdr = !_headerCollapsed;
@@ -357,7 +388,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         {
             _headerLine.Bounds = new Rectangle(0, headerH - 2, w, 1);
             // Gear button (settings) sits at the header's top-right.
-            const int gearS = 28;
+            int gearS = UiLayout.IconBtnPx(chrome);
             _gearBtn.Bounds = new Rectangle(w - UiLayout.Margin - gearS, (headerH - gearS) / 2, gearS, gearS);
             // "?" help button sits just left of the gear, with a small gap.
             _helpBtn.Bounds = new Rectangle(w - UiLayout.Margin - gearS * 2 - 6, (headerH - gearS) / 2, gearS, gearS);
@@ -375,7 +406,8 @@ public sealed partial class MainForm : Form, IMessageFilter
     {
         int w = _monitorPanel.ClientSize.Width;
         int h = _monitorPanel.ClientSize.Height;
-        int margin = UiLayout.Margin, footerH = UiLayout.FooterH, gap = UiLayout.Gap;
+        float chrome = UiLayout.ChromeScale(DeviceDpi);
+        int margin = UiLayout.Margin, footerH = UiLayout.FooterHFor(chrome), gap = UiLayout.Gap;
 
         int contentTop = 8;
         int contentBottom = h - footerH - 6;
@@ -407,7 +439,7 @@ public sealed partial class MainForm : Form, IMessageFilter
         _footerLeft.Location = new Point(UiLayout.Margin, h - footerH + 10);
 
         // Lock and "+" icons sit at the footer's bottom-right, vertically centred in the footer strip.
-        const int lockS = 28;
+        int lockS = UiLayout.IconBtnPx(chrome);
         _lockBtn.Bounds = new Rectangle(w - UiLayout.Margin - lockS, h - footerH + (footerH - lockS) / 2, lockS, lockS);
         if (_plusBtn != null)
             _plusBtn.Bounds = new Rectangle(w - UiLayout.Margin - lockS * 2 - 6, h - footerH + (footerH - lockS) / 2, lockS, lockS);

@@ -14,9 +14,10 @@ fd_staging/
 binTest*/
 staging_deploy/
 
-# Installer build output (keep the .iss script and release notes, ignore compiled setup files)
+# Installer build output (keep the .iss script, ignore compiled setup files).
+# The changelog lives at the repo root: CHANGELOG.md (single source of truth,
+# also the GitHub Releases body — see RELEASING.md).
 installer/*
-!installer/release-notes.md
 
 # Visual Studio / IDE per-user state
 *.user

@@ -27,6 +27,10 @@ public sealed partial class MainForm
         return $"{(int)Math.Round(v)}{suf}";
     }
 
+    /// <summary>The widest reading the current unit normally shows. Layout reserves this
+    /// width, so nothing beside a temperature moves as its digits change.</summary>
+    internal static string WidestTemp => TempStr(100);
+
     // Bar length (0..1) across a device's temperature headroom; 0 when there's no reading.
     internal static double TempBarValue(double celsius, double maxTemp)
         => (celsius > 0 && maxTemp > 0) ? Math.Clamp(celsius / maxTemp, 0d, 1d) : 0d;
@@ -34,7 +38,8 @@ public sealed partial class MainForm
 
 
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
-    private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = 33 };
+    private readonly System.Windows.Forms.Timer _animTimer = new() { Interval = Motion.FrameMs };
+    private readonly System.Diagnostics.Stopwatch _animClock = new();
     private Computer? _computer;
     private volatile bool _busy;
 
@@ -104,9 +109,9 @@ public sealed partial class MainForm
             ErrLog("engine-open", openError); // visible in %TEMP%\orion_err.txt - e.g. mismatched runtime assemblies in the deploy folder
             try { computer.Close(); } catch { } // release any partially-opened native handles rather than relying on GC
             Interlocked.Exchange(ref _consecutiveFailures, 0); // re-arm: allow the next failure cycle to retry
-            try { if (!IsDisposed) Invoke(() => SetStatus("sensors unavailable", false)); } catch { /* form is closing */ }
+            try { if (!IsDisposed) Invoke(() => SetStatus(StatusNoSensors)); } catch { /* form is closing */ }
             // Self-heal a transient launch failure (WMI/driver hiccup, sensor service not ready yet)
-            // instead of staying stuck at "sensors unavailable" forever: retry from the background.
+            // instead of staying stuck in that state forever: retry from the background.
             _ = Task.Run(async () =>
             {
                 await Task.Delay(3000).ConfigureAwait(false);
@@ -159,8 +164,7 @@ public sealed partial class MainForm
             if (re.Title != null) re.Title.Text = Settings.Get("ram") is { Length: > 0 } ramR ? ramR : ram;
         foreach (var pw in FindCardPanels<PowerCard>("power"))
             if (Settings.Get("power") is { Length: > 0 } pwR) pw.TitleLabel.Text = pwR;
-        int ssds = hw.Count(h => h.HardwareType == HardwareType.Storage);
-        _footerLeft.Text = $"cpu {cpu}   ·   gpu {gpu}   ·   {ssds} drive{(ssds == 1 ? "" : "s")}".ToLowerInvariant();
+        SetFooterSummary(cpu, gpu, hw.Count(h => h.HardwareType == HardwareType.Storage));
     }
 
     internal static string CleanChipName(string? raw)
@@ -204,7 +208,6 @@ public sealed partial class MainForm
         _pollTask = Task.Run(() =>
         {
             bool ok = true;
-            string message = "updated";
             Snapshot snap = default;
             try
             {
@@ -232,7 +235,6 @@ public sealed partial class MainForm
             catch (Exception ex)
             {
                 ok = false;
-                message = "update failed";
                 ErrLog("gather", ex); // silent-swallow diagnostics: see %TEMP%\orion_err.txt
                 HandleGatherFailure();
             }
@@ -254,7 +256,7 @@ public sealed partial class MainForm
                     // refresh, and _busy is ALWAYS reset -- otherwise a single throw would make
                     // every later tick early-return and the readouts would appear stuck.
                     try { if (ok) Apply(snap); } catch (Exception ex) { ErrLog("apply", ex); }
-                    try { SetStatus(message, ok); } catch { }
+                    try { SetStatus(ok ? null : StatusUpdateFailed); } catch { }
                     _busy = false;
                 });
             }
@@ -306,13 +308,38 @@ public sealed partial class MainForm
         }
     }
 
-    // The header status text/square dot were removed with the settings restructure (the
-    // "updated" label was constant and added clutter). Call sites remain harmless no-ops.
-    private void SetStatus(string text, bool ok) { }
+    // ---- status line (footer) ----
+    // Normally the footer names the hardware. When readings stop, it says so in plain words
+    // instead of leaving the user with unexplained dashes.
+    private const string StatusStarting = "Reading your sensors…";
+    private const string StatusNoSensors = "Can't read your sensors. Retrying… If this continues, restart your PC.";
+    private const string StatusUpdateFailed = "Sensor readings paused. Retrying…";
+    private string _footerSummary = StatusStarting;
+    private string? _problem;
+
+    /// <summary>Shows a problem in the footer, or returns to the hardware summary (null).</summary>
+    private void SetStatus(string? problem)
+    {
+        if (problem == _problem) return; // every healthy tick lands here
+        _problem = problem;
+        RenderFooter();
+    }
+
+    private void SetFooterSummary(string cpu, string gpu, int drives)
+    {
+        _footerSummary = $"cpu {cpu}   ·   gpu {gpu}   ·   {drives} drive{(drives == 1 ? "" : "s")}".ToLowerInvariant();
+        RenderFooter();
+    }
+
+    private void RenderFooter()
+    {
+        _footerLeft.Text = _problem ?? _footerSummary;
+        _footerLeft.ForeColor = _problem is null ? Lo : Theme.Danger;
+    }
 
     public struct Snapshot
     {
-        public double CpuTemp, CpuCoreMax, CpuCoreAvg, CpuVolt, CpuPower, CpuLoad, CpuCurrent;
+        public double CpuTemp, CpuCoreMax, CpuCoreAvg, CpuVolt, CpuPower, CpuLoad;
         public double RamTempMax, RamLoad;
         // Used/total physical GB from the OS (GlobalMemoryStatusEx) — generation-agnostic,
         // identical source on DDR4 and DDR5 systems.
@@ -340,11 +367,15 @@ public sealed partial class MainForm
     private float[] _coreClocksMHz = new float[64];
     private int[] _clockKeys = new int[64];
     private int _clockCount;
+    // Hybrid tier fallback state (see CountFasterTier). Latched high-water mark so the
+    // divider never flickers on/off while P-cores idle down to E-core clocks.
+    private int _peTierLatched;
+    private float[] _clockTierScratch = new float[64];
 
     /// <summary>Parses the per-core index out of a sensor name like "Core #0",
     /// "Thread #12" or "Core 3" (case-insensitive). Returns -1 when the name carries
     /// no per-core index, so callers can tell per-core samples from aggregate ones.</summary>
-    private static int ParseCoreIndex(string name)
+    internal static int ParseCoreIndex(string name)
     {
         int i = name.IndexOf("core", StringComparison.OrdinalIgnoreCase);
         int kwLen = 4;
@@ -360,6 +391,69 @@ public sealed partial class MainForm
         int k = j;
         while (k < name.Length && char.IsDigit(name[k])) k++;
         return int.Parse(name.AsSpan(j, k - j));
+    }
+
+    /// <summary>Added to an E-core's number so "E-Core #1" and "P-Core #1" stay separate
+    /// cores, with every P-core sorting ahead of every E-core.</summary>
+    private const int ECoreKeyOffset = 1000;
+
+    /// <summary>Unique, sortable key for one core, or -1 for an aggregate sensor. Hybrid
+    /// Intel clocks number their P- and E-cores separately, so the number alone is not
+    /// enough to identify a core.</summary>
+    internal static int CoreKey(string name)
+    {
+        int index = ParseCoreIndex(name);
+        return index >= 0 && IsECoreName(name) ? index + ECoreKeyOffset : index;
+    }
+
+    private static bool IsECoreName(string name) => name.Contains("E-Core", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>P-core count stated by the sensor names themselves, from keys in ascending
+    /// order. 0 when the driver doesn't label its E-cores.</summary>
+    internal static int NamedPCores(int[] keys, int count)
+    {
+        int p = 0;
+        while (p < count && keys[p] < ECoreKeyOffset) p++;
+        return p < count ? p : 0;
+    }
+
+    /// <summary>Average clock of the first <paramref name="pCount"/> cores (P) and of the
+    /// rest (E), from per-core clocks in core-key order. 0 for an empty tier.</summary>
+    internal static (double p, double e) TierAverages(float[] clocks, int count, int pCount)
+    {
+        int p = Math.Clamp(pCount, 0, count);
+        double pSum = 0, eSum = 0;
+        for (int i = 0; i < p; i++) pSum += clocks[i];
+        for (int i = p; i < count; i++) eSum += clocks[i];
+        return (p > 0 ? pSum / p : 0, count > p ? eSum / (count - p) : 0);
+    }
+
+    /// <summary>Minimum relative clock ratio between the faster and slower tiers for a
+    /// non-hyper-threaded hybrid to be called hybrid. Real P/E boost ratios run well above
+    /// this under load; per-core spread within a tier and asymmetric AMD CCDs stay below it.</summary>
+    private const float HybridTierRatio = 1.08f;
+
+    /// <summary>Hybrid classification for CPUs where the topology rule in SummarizeCores
+    /// can't help — non-hyper-threaded hybrids (e.g. Intel Arrow Lake) expose exactly one
+    /// sensor per core, so no key group ever reaches two samples. P-cores are always the
+    /// faster tier, so we sort the per-core clocks and look for the relative jump between
+    /// tiers. clockVals: per-core max clocks, ascending by value; both tiers must have at
+    /// least two cores (guards against single-core-boost transients). Returns the count of
+    /// faster (P) cores, or 0 when no clear tier gap exists — e.g. at idle, when every core
+    /// sits at the same clock. Callers latch the high-water mark of this result.</summary>
+    internal static int CountFasterTier(float[] clockVals, int count)
+    {
+        if (count < 4) return 0;
+        int best = 0;
+        float bestRatio = HybridTierRatio;
+        for (int b = 2; b <= count - 2; b++)
+        {
+            float lo = clockVals[b - 1], hi = clockVals[b];
+            if (lo <= 0f || hi <= lo) continue;
+            float ratio = hi / lo;
+            if (ratio > bestRatio) { bestRatio = ratio; best = b; }
+        }
+        return best == 0 ? 0 : count - best;
     }
 
     private void AddCoreSample(int key, float value)
@@ -390,12 +484,12 @@ public sealed partial class MainForm
 
     /// <summary>Sorts the parallel key/value buffers by key (in-place insertion sort —
     /// counts are tiny), then collapses each group of same-key samples to its max
-    /// (per-core threads share one bar) and classifies groups with ≥2 samples as P-cores
-    /// and singleton groups as E-cores on hybrid Intel parts. Returns distinct sample
-    /// count plus the summary statistics. Mutates the form-owned buffers in place.</summary>
-    private static (int distinct, int p, int e, double max, double pAvg, double eAvg, double avg) SummarizeCores(int[] keys, float[] vals, int count)
+    /// (per-core threads share one bar). Returns the distinct core count, how many cores had
+    /// two or more samples (hyper-threaded, so P-cores on hybrid Intel parts), and the
+    /// max/average. Mutates the form-owned buffers in place: both end up compacted.</summary>
+    internal static (int distinct, int threaded, double max, double avg) SummarizeCores(int[] keys, float[] vals, int count)
     {
-        if (count == 0) return (0, 0, 0, 0, 0, 0, 0);
+        if (count == 0) return (0, 0, 0, 0);
         for (int i = 1; i < count; i++)
         {
             int k = keys[i];
@@ -405,21 +499,22 @@ public sealed partial class MainForm
             keys[j + 1] = k;
             vals[j + 1] = v;
         }
-        double pSum = 0, eSum = 0, allSum = 0, max = 0;
-        int p = 0, e = 0, write = 0;
+        double sum = 0, max = 0;
+        int threaded = 0, write = 0;
         for (int i = 0; i < count;)
         {
             int j = i;
             while (j < count && keys[j] == keys[i]) j++;
             float mx = 0;
             for (int t = i; t < j; t++) if (vals[t] > mx) mx = vals[t];
+            keys[write] = keys[i];
             vals[write++] = mx;
-            allSum += mx;
+            sum += mx;
             if (mx > max) max = mx;
-            if (j - i >= 2) { p++; pSum += mx; } else { e++; eSum += mx; }
+            if (j - i >= 2) threaded++;
             i = j;
         }
-        return (write, p, e, max, p > 0 ? pSum / p : 0, e > 0 ? eSum / e : 0, allSum / write);
+        return (write, threaded, max, sum / write);
     }
 
     private Snapshot Gather(Computer computer)
@@ -472,7 +567,7 @@ public sealed partial class MainForm
                     case SensorType.Load:
                         // Per-core / per-thread loads feed the CPU Core & Clock card's
                         // strip; aggregate "Load" still fills the overall CpuLoad.
-                        int ci = ParseCoreIndex(n);
+                        int ci = CoreKey(n);
                         if (ci >= 0) { AddCoreSample(ci, v); break; }
                         if (n.Contains("Core") || n.Contains("Thread") || n.Contains("Package")) break;
                         // First matching sensor wins — typically the one simply named "Load".
@@ -480,8 +575,8 @@ public sealed partial class MainForm
                         break;
                     case SensorType.Clock:
                         // Only per-core named clocks feed the card; "Bus Speed" and
-                        // other aggregates are excluded (ParseCoreIndex rejects them).
-                        int ki = ParseCoreIndex(n);
+                        // other aggregates are excluded (CoreKey rejects them).
+                        int ki = CoreKey(n);
                         if (ki >= 0) AddClockSample(ki, v);
                         break;
                     case SensorType.Voltage:
@@ -495,22 +590,42 @@ public sealed partial class MainForm
         if (s.CpuTemp <= 0) s.CpuTemp = s.CpuCoreMax;
 
         // ---- Per-core summary for the CPU Core & Clock card --------------------------
-        var (cd, cp, ce, cmax, cpavg, ceavg, cavg) = SummarizeCores(_coreKeys, _coreLoads, _coreCount);
+        var (cd, cp, _, _) = SummarizeCores(_coreKeys, _coreLoads, _coreCount);
         _coreCount = cd;
         s.CoreLoads = cd > 0 ? _coreLoads : null;
         s.CoreCount = cd;
-        s.CoresHybrid = cp > 0 && ce > 0;
-        s.CoreHybridP = cp;
-        s.CoreHybridE = ce;
 
-        var (kd, kp, ke, kmax, kpavg, keavg, kavg) = SummarizeCores(_clockKeys, _coreClocksMHz, _clockCount);
+        var (kd, _, kmax, kavg) = SummarizeCores(_clockKeys, _coreClocksMHz, _clockCount);
         _clockCount = kd;
+
+        // One authoritative hybrid split for every element on the card: the strip divider,
+        // the "8P + 12E" title and the P/E GHz line all read these same numbers. Best signal
+        // first: the driver's own "P-Core"/"E-Core" names; then topology (a core with two
+        // threads is a P-core, correct on Raptor Lake and older); then, for hybrids that offer
+        // neither, clock magnitude via CountFasterTier, latched at its high-water mark.
+        int hybridP = NamedPCores(_clockKeys, kd);
+        if (hybridP == 0) hybridP = cp;
+        if (hybridP == 0 && kd > 0)
+        {
+            if (kd > _clockTierScratch.Length) Array.Resize(ref _clockTierScratch, kd);
+            Array.Copy(_coreClocksMHz, _clockTierScratch, kd);
+            Array.Sort(_clockTierScratch, 0, kd);
+            int tier = CountFasterTier(_clockTierScratch, kd);
+            if (tier > _peTierLatched) _peTierLatched = tier;
+            hybridP = _peTierLatched;
+        }
+        if (hybridP > cd) hybridP = cd;
+        s.CoresHybrid = hybridP > 0 && hybridP < cd;
+        s.CoreHybridP = s.CoresHybrid ? hybridP : 0;
+        s.CoreHybridE = s.CoresHybrid ? cd - hybridP : 0;
+
         s.ClockCount = kd;
         s.ClockMaxMHz = kmax;
-        s.ClockPavgMHz = kpavg;
-        s.ClockEavgMHz = keavg;
         s.ClockAvgMHz = kavg;
-        s.ClocksHybrid = kp > 0 && ke > 0;
+        // P/E averages follow the same split: per-core clocks sit compacted in core-key
+        // order, which puts every P-core first.
+        s.ClocksHybrid = s.CoresHybrid;
+        if (s.CoresHybrid) (s.ClockPavgMHz, s.ClockEavgMHz) = TierAverages(_coreClocksMHz, kd, hybridP);
 
         // GPU sensors are read directly by GpuSelector.RefreshTemps() on the UI thread,
         // so no redundant parse here.
@@ -652,14 +767,8 @@ public sealed partial class MainForm
             || n.Contains("critical");
     }
 
-    /// <summary>Re-anchors a basic card's usage ring under its big temperature label.
-    /// The ring's X is fixed at the card padding so it never shifts as the reading's
-    /// digit width changes; this call only re-derives its Y/size from the live layout.</summary>
-    private static void RepositionCardRing(CardEntry ce)
-    {
-        if (ce.Panel is null || ce.Big is null || ce.Bar is null || ce.Ring is null) return;
-        UiLayout.PlaceRing(ce.Ring, ce.Big, ce.Bar, CardScale.Factor(ce.Panel.ClientSize.Width, ce.Panel.ClientSize.Height));
-    }
+    private static void PlaceCardRing(CardEntry e) =>
+        UiLayout.PlaceRing(e.Ring!, e.Big!, e.Bar!, CardScale.Factor(e.Panel.ClientSize.Width, e.Panel.ClientSize.Height));
 
     private void Apply(Snapshot s)
     {
@@ -670,13 +779,13 @@ public sealed partial class MainForm
         {
             ce.Big!.Text = s.CpuTemp > 0 ? TempStr(s.CpuTemp) : "–";
             // Three single-line, right-aligned labels — one metric per line so nothing can
-            // clip: core max (peak), core avg (mean of all cores), then volts/watts/amps.
+            // clip: core max (peak), core avg (mean of all cores), then volts/watts.
             ce.Sub1!.Text = s.CpuCoreMax > 0 ? $"core max   {TempStr(s.CpuCoreMax)}" : "core max   –";
             ce.Sub2!.Text = s.CpuCoreAvg > 0 ? $"core avg   {TempStr(s.CpuCoreAvg)}" : "";
-            ce.Sub3!.Text = Metrics(s.CpuVolt, s.CpuPower, s.CpuCurrent);
+            ce.Sub3!.Text = Metrics(s.CpuVolt, s.CpuPower);
             ce.Bar!.Value = TempBarValue(s.CpuTemp, 100);
-            ce.Ring!.Value = (float)Math.Clamp(s.CpuLoad / 100.0, 0, 1);
-            RepositionCardRing(ce);
+            ce.Ring!.Value = Percent.ToFraction(s.CpuLoad);
+            PlaceCardRing(ce);
         }
 
         foreach (var re in FindCards("ram"))
@@ -692,8 +801,8 @@ public sealed partial class MainForm
                 if (re.Hdr.Text != hdrText) { re.Hdr.Text = hdrText; re.Relayout?.Invoke(); }
             }
             re.Bar!.Value = TempBarValue(s.RamTempMax, 100);
-            re.Ring!.Value = (float)Math.Clamp(s.RamLoad / 100.0, 0, 1);
-            RepositionCardRing(re);
+            re.Ring!.Value = Percent.ToFraction(s.RamLoad);
+            PlaceCardRing(re);
         }
 
         // Live device pickers (GPU + drives) read the selected hardware's sensors directly,
@@ -720,33 +829,39 @@ public sealed partial class MainForm
         if (_recordLog) WriteSensorLine(s);
 
         // Kick the animation timer so bars/rings smoothly transition to new values.
-        _animTimer.Stop();
-        _animTimer.Start();
+        // A running animation simply continues toward the new values: restarting the timer
+        // here would drop a frame every second.
+        if (!_animTimer.Enabled)
+        {
+            _animClock.Restart();
+            _animTimer.Start();
+        }
     }
 
-    /// <summary>30 fps tick that eases every animated control toward its target. Stops when all settle.</summary>
+    /// <summary>Moves every animated control on by the time since the last frame. Stops when all settle.</summary>
     private void AnimTick(object? sender, EventArgs e)
     {
+        float dt = Math.Min(Motion.MaxStepSec, (float)_animClock.Elapsed.TotalSeconds);
+        _animClock.Restart();
         bool any = false;
         foreach (CardEntry entry in _cards)
         {
-            any |= entry.Bar?.Animate() ?? false;
-            any |= entry.Ring?.Animate() ?? false;
-            any |= entry.Strip?.Animate() ?? false;
-            any |= entry.Slots?.Animate() ?? false;
+            any |= entry.Bar?.Animate(dt) ?? false;
+            any |= entry.Ring?.Animate(dt) ?? false;
+            any |= entry.Strip?.Animate(dt) ?? false;
+            any |= entry.Slots?.Animate(dt) ?? false;
         }
         if (!any) _animTimer.Stop();
     }
 
-    // Builds a HWMonitor-style metric line (e.g. "0.92 V  ·  36 W  ·  39 A"),
+    // Builds a HWMonitor-style metric line (e.g. "0.92 V  ·  36 W"),
     // omitting any unit whose sensor is not exposed by this driver.
-    // Usage % is shown in the ring gauge, not here.
-    internal static string Metrics(double volt, double watts, double amps)
+    // Usage % is shown in the ring gauge, not here. Shared by the CPU and GPU cards.
+    internal static string Metrics(double volt, double watts)
     {
         List<string> parts = new();
         if (volt > 0) parts.Add($"{volt:0.00} V");
         if (watts > 0) parts.Add($"{watts:0} W");
-        if (amps > 0) parts.Add($"{amps:0.0} A");
         return string.Join("   ·   ", parts);
     }
 
@@ -777,7 +892,7 @@ public sealed partial class MainForm
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.DemoPopulate();
         foreach (var pw in FindCardPanels<PowerCard>("power")) pw.DemoPopulate();
         foreach (var re in FindCards("ram")) if (re.Title != null) re.Title.Text = "Samsung DDR5 \u00b7 32 GB";
-        SetStatus("preview", true);
+        SetFooterSummary("Intel Core i7-14700K", "NVIDIA GeForce RTX 4080 SUPER", 3);
     }
 
     // Opens the Settings window. Also used by the QA hooks in Program.cs.

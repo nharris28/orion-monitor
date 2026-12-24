@@ -8,7 +8,7 @@ namespace HwMonitor;
 /// Storage card: a title dropdown that lists every drive, with the selected drive
 /// pinned to the top. Shows live temperature and a read/write readout.
 /// </summary>
-internal sealed class DriveSelector : CardPanel, IFetchable
+internal sealed class DriveSelector : CardPanel, IFetchable, IDeviceCard
 {
     private TitleDropdown _picker = null!;
     private Glyph _glyph = null!;
@@ -19,22 +19,24 @@ internal sealed class DriveSelector : CardPanel, IFetchable
     private IoGraph _graph = null!;
     private LegendDot _readDot = null!;
     private LegendDot _writeDot = null!;
-    private readonly List<IHardware> _drives = new();
+    private List<IHardware> _drives = new(); // replaced, never edited: the poll thread may be reading it
+    private string? _preferred;
 
     public TitleDropdown Picker => _picker;
     public LoadBar GetBar() => _bar;
     public UsageRing GetRing() => _ring;
     /// <summary>Sets the read/write graph window length (seconds), applied live.</summary>
     public void SetGraphWindow(int seconds) => _graph.WindowSeconds = seconds;
-    public string? SelectedRealName =>
-        (_picker.SelectedIndex >= 0 && _picker.SelectedIndex < _drives.Count) ? _drives[_picker.SelectedIndex].Name : null;
-    public string SelectedDisplayName()
-    {
-        if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _drives.Count) return "";
-        string real = _drives[_picker.SelectedIndex].Name;
-        string? renamed = Settings.Get("storage::" + real);
-        return string.IsNullOrWhiteSpace(renamed) ? CleanName(real) : renamed;
-    }
+    private IHardware? Selected =>
+        _picker.SelectedIndex >= 0 && _picker.SelectedIndex < _drives.Count ? _drives[_picker.SelectedIndex] : null;
+    public string? SelectedRealName => Selected?.Name;
+    public string SelectedDisplayName() => Selected is { } d ? LabelOf(d) : "";
+    private static string LabelOf(IHardware d) => DeviceList.Label("storage", d.Name, CleanName);
+
+    public event Action? DeviceChanged;
+    public void PreferDevice(string? key) => _preferred = key;
+    public string DeviceKey => Selected is { } d ? KeyOf(d) : _preferred ?? "";
+    private static string KeyOf(IHardware d) => DeviceList.Key(d.Name, d.Identifier);
     public event Action? RenameRequested
     {
         add { _picker.RenameRequested += value; }
@@ -103,7 +105,7 @@ internal sealed class DriveSelector : CardPanel, IFetchable
         Relayout();
     }
 
-    private void Relayout()
+    internal void Relayout()
     {
         int w = ClientSize.Width;
         int h = ClientSize.Height;
@@ -124,35 +126,38 @@ internal sealed class DriveSelector : CardPanel, IFetchable
         int bh = CardScale.L(UiLayout.BarHeight, s);
         _bar.Bounds = new Rectangle(pad + 2, h - CardScale.L(8, s) - bh, w - (pad + 2) * 2, bh);
 
-        UiLayout.FitBigTemp(_bigTemp, _picker.Bottom, _bar.Top, s, pad);
-        // Ring sits directly below the temperature number at a FIXED position (card padding);
-        // derived from the label's real height so it never overlaps or clips at any DPI.
-        // Uses the standard RingSize so it matches the CPU/RAM/GPU gauges exactly.
-        UiLayout.PlaceRing(_ring, _bigTemp, _bar, s);
+        UiLayout.PlaceGauge(_bigTemp, _ring, _picker.Bottom, _bar, s, pad);
 
         // _io is AutoSize + anchored Top|Right, so it tracks its right edge and fits any DPI automatically.
         _io.Font = f.Sub;
         _io.Location = new Point(w - pad - _io.PreferredWidth, CardScale.L(UiLayout.GlyphTop + UiLayout.GlyphSize + 4, s));
 
-        // Activity graph: to the right of the ring, above the bar, and clear of the
-        // read/write text. Derived from the already-positioned ring + bar so it can never
-        // overlap them at any DPI or card size.
-        int gl = _ring.Left + _ring.Width + CardScale.L(8, s);
-        int gt = _ring.Top;
-        int gr = w - pad;
-        int gb = _bar.Top - CardScale.L(8, s);
-        int gw = gr - gl, gh = gb - gt;
-        if (gw >= 44 && gh >= 22)
-        {
-            _graph.Bounds = new Rectangle(gl, gt, gw, gh);
-            _graph.Visible = true;
-        }
-        else
-        {
-            _graph.Visible = false;   // no room — hide rather than clip or overlap
-        }
-
         AlignDots();
+        _graph.Bounds = GraphArea(s, pad);
+        _graph.Visible = !_graph.Bounds.IsEmpty; // no room: hide rather than clip or overlap
+    }
+
+    private const int UnderTextMinH = 30; // least useful graph height below the read/write text
+
+    /// <summary>Where the graph goes: right of the ring and under the read/write text, or, on
+    /// a card too short for that, between the temperature and the text. Neither can touch the
+    /// text. Empty when there is no room to draw.</summary>
+    private Rectangle GraphArea(float s, int pad)
+    {
+        int gap = CardScale.L(8, s);
+        int right = ClientSize.Width - pad, bottom = _bar.Top - gap;
+        // Room for the longest rate, so the graph doesn't resize as the numbers change.
+        int textW = TextRenderer.MeasureText(IoLine(999_900_000f, 999_900_000f, true), _io.Font).Width + (_io.Left - _readDot.Left);
+
+        int underTop = Math.Max(_ring.Top, _io.Bottom + CardScale.L(4, s));
+        int left = _ring.Right + gap;
+        var under = Rectangle.FromLTRB(left, underTop, Math.Max(left, right), Math.Max(underTop, bottom));
+        int besideTop = _picker.Bottom + CardScale.L(4, s);
+        int besideLeft = Math.Max(left, pad + TextRenderer.MeasureText(MainForm.WidestTemp, _bigTemp.Font).Width + gap);
+        var beside = Rectangle.FromLTRB(besideLeft, besideTop, Math.Max(besideLeft, right - textW - gap), Math.Max(besideTop, bottom));
+
+        var best = under.Height >= CardScale.L(UnderTextMinH, s) ? under : beside;
+        return best.Width >= IoGraph.MinPaintW && best.Height >= IoGraph.MinPaintH ? best : Rectangle.Empty;
     }
 
     /// <summary>Places the read/write legend dots just left of their words, vertically
@@ -170,74 +175,28 @@ internal sealed class DriveSelector : CardPanel, IFetchable
 
     public void Populate(IEnumerable<IHardware> hardware)
     {
-        _drives.Clear();
-        // Collect each drive with a one-shot capacity estimate, then order them
-        // largest volume first. Index 0 becomes the default selection, so the
-        // biggest drive loads by default and the dropdown reads largest to smallest.
-        var withCap = new List<(IHardware d, long cap)>();
-        foreach (var d in hardware.Where(x => x.HardwareType == HardwareType.Storage))
-            withCap.Add((d, DriveCapacity(d)));
-        withCap.Sort((a, b) => b.cap.CompareTo(a.cap));
-        foreach (var (d, _) in withCap) _drives.Add(d);
-
+        // Largest first, then the remembered drive (if any) on top: index 0 is the selection.
+        var found = hardware.Where(h => h.HardwareType == HardwareType.Storage).OrderByDescending(CapacityOf).ToList();
+        _drives = DeviceList.Promote(found, _preferred, KeyOf);
         _picker.SetItems(BuildItems(), _drives.Count > 0 ? 0 : -1);
         _graph.Clear();
         UpdateInfo();
     }
 
-    /// <summary>Best estimate of a drive's total capacity in bytes, used to order the
-    /// drive list from largest to smallest. Prefers the volume's real size (its drive
-    /// letter(s)), then falls back to the capacity stated in the drive name
-    /// ("256GB", "4TB"). Returns 0 when it can't be determined (sorts to the end).</summary>
-    private static long DriveCapacity(IHardware d)
-    {
-        var letters = FindDriveLetters(d);
-        if (letters.Count > 0)
-        {
-            try
-            {
-                long total = 0;
-                foreach (var letter in letters)
-                {
-                    var di = new System.IO.DriveInfo(letter);
-                    if (di.IsReady && di.TotalSize > 0) total += di.TotalSize;
-                }
-                if (total > 0) return total;
-            }
-            catch { }
-        }
-        var m = System.Text.RegularExpressions.Regex.Match(d.Name ?? "", @"(\d+(?:\.\d+)?)\s*(TB|GB)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (m.Success)
-        {
-            double gb = double.Parse(m.Groups[1].Value) * (m.Groups[2].Value.ToUpperInvariant() == "TB" ? 1000.0 : 1.0);
-            return (long)(gb * 1e9);
-        }
-        return 0;
-    }
+    /// <summary>The physical drive behind a sensor device, or null if it exposes none.</summary>
+    private static DiskInfoToolkit.Storage? PhysicalOf(IHardware d) =>
+        (d as LibreHardwareMonitor.Hardware.Storage.StorageDevice)?.Storage;
 
-    private List<string> BuildItems()
-    {
-        var list = new List<string>();
-        for (int i = 0; i < _drives.Count; i++)
-        {
-            string real = _drives[i].Name;
-            string? renamed = Settings.Get("storage::" + real);
-            string label = string.IsNullOrWhiteSpace(renamed) ? CleanName(real) : renamed;
-            list.Add(label);
-        }
-        return list;
-    }
+    private static ulong CapacityOf(IHardware d) => PhysicalOf(d)?.TotalSize ?? 0;
+
+    private List<string> BuildItems() => _drives.Select(LabelOf).ToList();
 
     // Populates the selector with sample drives for the --render visual-QA path.
     internal void DemoPopulate()
     {
-        _drives.Clear();
-        _picker.SetItems(new List<string>
-        {
-            "SSD 990 PRO 4TB",
-            "NVMe SK hynix 256GB",
-            "SSD 870 EVO 2TB"
-        }, 0);
+        _drives = new List<IHardware>();
+        _picker.SetItems(new[] { "Samsung SSD 990 PRO 4TB", "NVMe SK hynix 256GB", "Samsung SSD 870 EVO 2TB" }.Select(CleanName).ToList(), 0);
+        _ring.Value = 0.63f;
         _bigTemp.Text = MainForm.TempStr(29);
         _io.Text = "read   12 MB/s\nwrite   3 MB/s";
         _bar.Value = MainForm.TempBarValue(29, 100);
@@ -253,16 +212,12 @@ internal sealed class DriveSelector : CardPanel, IFetchable
 
     private void OnPicked(int index)
     {
-        if (index > 0 && index < _drives.Count)
-        {
-            var d = _drives[index];
-            _drives.RemoveAt(index);
-            _drives.Insert(0, d);
-        }
+        _drives = DeviceList.Promote(_drives, index);
         _picker.SetItems(BuildItems(), 0);
-        Fetch(); // sync the ring's used-fraction to the newly selected drive (user-initiated; one-shot volume scan on the UI thread is fine here)
+        Fetch(); // sync the ring to the newly selected drive (user-initiated, one-shot)
         _graph.Clear();
         UpdateInfo();
+        DeviceChanged?.Invoke();
     }
 
     // UI-thread entry point (kept for one-shot callers, e.g. the temperature-unit change):
@@ -272,11 +227,12 @@ internal sealed class DriveSelector : CardPanel, IFetchable
     /// <summary>Fetch phase — runs on the MainForm poll (background) thread. Pre-computes
     /// the DriveInfo-backed used-space fraction for the usage ring so the UI thread never
     /// queries volumes. The SelectedIndex read is a plain int field read; safe cross-thread.</summary>
-    private float _pendUsedFrac;
+    private float _pendUsedFrac = -1f; // below 0 = the drive doesn't report it
     public void Fetch()
     {
+        var drives = _drives; // one snapshot: the UI thread may swap the list at any moment
         int idx = _picker.SelectedIndex;
-        _pendUsedFrac = idx >= 0 && idx < _drives.Count ? StorageUsedFraction(_drives[idx]) : 0f;
+        _pendUsedFrac = idx >= 0 && idx < drives.Count ? UsedFraction(drives[idx]) ?? -1f : -1f;
     }
 
     /// <summary>Apply phase — UI thread. Re-renders the drive menu labels and the big
@@ -288,19 +244,14 @@ internal sealed class DriveSelector : CardPanel, IFetchable
         UpdateInfo();
     }
 
-    /// <summary>Re-anchors the usage ring under the big temperature label (fixed X at the
-    /// card padding, so it never shifts as the reading changes).</summary>
-    private void RepositionRing() => UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
-
     public void UpdateInfo()
     {
         if (_picker.SelectedIndex < 0 || _picker.SelectedIndex >= _drives.Count)
         {
             _bigTemp.Text = "–";
-            _io.Text = "select a drive";
+            _io.Text = IoLine(-1f, -1f, throughput: false);
             _bar.Value = 0;
-            _ring.Value = 0;
-            RepositionRing();
+            _ring.SetReading(null);
             return;
         }
 
@@ -318,158 +269,37 @@ internal sealed class DriveSelector : CardPanel, IFetchable
         var io = ReadIo(d);
         _io.Text = IoLine(io.read, io.write, io.throughput);
         _bar.Value = MainForm.TempBarValue(temp, 100);
-        _ring.Value = _pendUsedFrac; // pre-fetched on the poll thread (audit #2: UI-thread I/O)
+        _ring.SetReading(_pendUsedFrac >= 0f ? _pendUsedFrac : null); // pre-fetched on the poll thread (audit #2: UI-thread I/O)
         // One sample per tick feeds the rolling activity chart (label + graph share the read).
         _graph.Push(io.read, io.write);
-        RepositionRing();
+        UiLayout.PlaceRing(_ring, _bigTemp, _bar, CardScale.Factor(ClientSize.Width, ClientSize.Height));
         AlignDots();
     }
 
-    /// <summary>Returns the fraction (0..1) of storage used on the selected drive.</summary>
-    private static float StorageUsedFraction(IHardware d)
+    /// <summary>Fraction (0..1) of the drive that is used, or null when it isn't known. Only
+    /// ever this drive's own data: its "Used Space" sensor, or the volumes on its partitions.</summary>
+    private static float? UsedFraction(IHardware d)
     {
-        // 1) Preferred: the drive's own "Used Space" sensor (percentage) — the same
-        //    source HWMonitor displays. Not every firmware exposes it.
-        try
-        {
-            foreach (var s in d.Sensors)
-            {
-                if ((s.Name ?? "").IndexOf("Used Space", StringComparison.OrdinalIgnoreCase) >= 0
-                    && s.Value is float v)
-                {
-                    return (float)Math.Clamp(v / 100.0, 0.0, 1.0);
-                }
-            }
-        }
-        catch { }
+        foreach (var s in d.Sensors)
+            if ((s.Name ?? "").Contains("Used Space", StringComparison.OrdinalIgnoreCase) && s.Value is float percent)
+                return Percent.ToFraction(percent);
 
-        // 2) Match the capacity stated in the drive name ("256GB", "4TB") to the
-        //    closest Windows fixed volume — reliable when no sensor is exposed.
-        if (TryCapacityFraction(d.Name ?? "", out float byCapacity))
-            return byCapacity;
-
-        // 3) In LibreHardwareMonitor, storage hardware may have child hardware (SubHardware)
-        //    of type Volume whose Name contains a drive letter, either as "C:"
-        //    or as "Local Disk (C:)".
-        var letters = FindDriveLetters(d);
-        if (letters.Count > 0)
+        var partitions = PhysicalOf(d)?.Partitions;
+        if (partitions is null) return null;
+        double total = 0, used = 0;
+        foreach (var partition in partitions.ToArray())
         {
+            if (partition.DriveLetter is not char letter) continue;
             try
             {
-                double total = 0, used = 0;
-                foreach (var letter in letters)
-                {
-                    var di = new System.IO.DriveInfo(letter);
-                    if (di.IsReady && di.TotalSize > 0)
-                    {
-                        total += di.TotalSize;
-                        used += di.TotalSize - di.TotalFreeSpace;
-                    }
-                }
-                if (total > 0) return (float)(used / total);
+                var volume = new System.IO.DriveInfo(letter.ToString());
+                if (!volume.IsReady) continue;
+                total += volume.TotalSize;
+                used += volume.TotalSize - volume.TotalFreeSpace;
             }
-            catch { }
+            catch { /* the volume went away or is locked: count the others */ }
         }
-
-        // Fallback: sum all fixed drives' used fraction
-        try
-        {
-            double total = 0, used = 0;
-            foreach (var di in GetFixedDrives())
-            {
-                if (!di.IsReady || di.DriveType != System.IO.DriveType.Fixed || di.TotalSize == 0) continue;
-                total += di.TotalSize;
-                used += di.TotalSize - di.TotalFreeSpace;
-            }
-            if (total > 0) return (float)(used / total);
-        }
-        catch { }
-        return 0;
-    }
-
-    // Enumerating every drive (DriveInfo.GetDrives) touches all volumes -- including
-    // disconnected and removable ones -- and ran once per tick on systems where the
-    // SMART path is unavailable. The fixed-drive letter list is cached for a few
-    // seconds; DriveInfo objects themselves are rebuilt per call so property reads
-    // stay live. Both GetDrives() consumers below share this one source.
-    private static string[] _fixedDriveLetters = Array.Empty<string>();
-    private static DateTime _fixedDriveLettersAt = DateTime.MinValue;
-
-    private static System.IO.DriveInfo[] GetFixedDrives()
-    {
-        if (_fixedDriveLetters.Length == 0 || (DateTime.UtcNow - _fixedDriveLettersAt).TotalSeconds >= 5)
-        {
-            try
-            {
-                _fixedDriveLetters = System.IO.DriveInfo.GetDrives()
-                    .Where(d => d.IsReady && d.DriveType == System.IO.DriveType.Fixed)
-                    .Select(d => d.Name)
-                    .ToArray();
-            }
-            catch { _fixedDriveLetters = Array.Empty<string>(); }
-            _fixedDriveLettersAt = DateTime.UtcNow;
-        }
-        var result = new List<System.IO.DriveInfo>(_fixedDriveLetters.Length);
-        foreach (var letter in _fixedDriveLetters)
-        {
-            try
-            {
-                var di = new System.IO.DriveInfo(letter);
-                if (di.IsReady && di.DriveType == System.IO.DriveType.Fixed) result.Add(di);
-            }
-            catch { /* drive vanished between refreshes; dropped until the next refresh */ }
-        }
-        return result.ToArray();
-    }
-
-    /// <summary>
-    /// Parses the capacity out of a drive name ("256GB", "2TB", "4TB") and returns the used
-    /// fraction of the closest ready fixed volume, within ~15% of that capacity.
-    /// </summary>
-    private static bool TryCapacityFraction(string name, out float fraction)
-    {
-        fraction = 0f;
-        var m = System.Text.RegularExpressions.Regex.Match(name ?? "", "(\\d+(?:\\.\\d+)?)\\s*(TB|GB)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (!m.Success) return false;
-        double gb = double.Parse(m.Groups[1].Value) * (m.Groups[2].Value.ToUpperInvariant() == "TB" ? 1000.0 : 1.0);
-
-        DriveInfo? best = null;
-        double bestDiff = double.MaxValue;
-        foreach (var di in GetFixedDrives())
-        {
-            if (!di.IsReady || di.DriveType != System.IO.DriveType.Fixed || di.TotalSize <= 0) continue;
-            double diGb = di.TotalSize / 1e9;
-            double diff = Math.Abs(diGb - gb) / gb;
-            if (diff < bestDiff) { bestDiff = diff; best = di; }
-        }
-        if (best == null || bestDiff > 0.15) return false;
-
-        fraction = (float)((double)(best.TotalSize - best.TotalFreeSpace) / best.TotalSize);
-        return true;
-    }
-
-    /// <summary>Finds all drive letters of a drive's volume children ("C:" or inside "Local Disk (C:)").</summary>
-    private static System.Collections.Generic.List<string> FindDriveLetters(IHardware d)
-    {
-        var result = new System.Collections.Generic.List<string>();
-        try
-        {
-            foreach (var child in d.SubHardware)
-            {
-                string cn = child.Name ?? "";
-                for (int i = 0; i + 1 < cn.Length; i++)
-                {
-                    if (char.IsUpper(cn[i]) && cn[i + 1] == ':')
-                    {
-                        string letter = cn[i].ToString() + ":";
-                        if (!result.Contains(letter)) result.Add(letter);
-                        break;
-                    }
-                }
-            }
-        }
-        catch { }
-        return result;
+        return total > 0 ? (float)(used / total) : null;
     }
 
     private readonly struct IoSample
@@ -535,10 +365,11 @@ internal sealed class DriveSelector : CardPanel, IFetchable
         return $"{Math.Clamp(p, 0, 100):0.#}%";
     }
 
-    private static string CleanName(string name)
+    /// <summary>Tidies a drive's hardware name: drops a leading "C:" or "Disk 0", nothing else.</summary>
+    internal static string CleanName(string name)
     {
         name = (name ?? "").Trim();
-        name = System.Text.RegularExpressions.Regex.Replace(name, @"^\S+\s+", ""); // strip a leading "X:" drive letter, if present
+        name = System.Text.RegularExpressions.Regex.Replace(name, @"^[A-Za-z]:\s*", "");
         name = System.Text.RegularExpressions.Regex.Replace(name, @"^\s*Disk\s*#?\d*\s*", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return string.IsNullOrEmpty(name) ? "drive" : name;
     }

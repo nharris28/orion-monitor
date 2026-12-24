@@ -25,7 +25,12 @@ internal sealed class CpuCoreCard : CardPanel
     private SpacedLabel _sub = null!;
     private CoreStrip _strip = null!;
     private LoadBar _bar = null!;
-    private int _subY, _subPad; // cached from Relayout so UpdateCores can reposition after text changes
+    private const int StripHeight = 34; // tall enough for each core's load to read as a level, not a dot
+    private const float StripShare = 0.45f; // most of the body the strip may take, so short cards keep room for the clocks
+    private const int ClockGap = 18;        // space between the headline clock and the P/E clocks
+    private const float DetailShare = 0.5f; // most of the row the P/E clocks may take
+    private bool _detailed;       // P/E clocks shown beside the headline clock (the glyph toggles it)
+    private string _shape = "";   // the clock texts' widths last laid out for; a change re-places them
 
     public Label TitleLabel => _title;
     public LoadBar GetBar() => _bar;
@@ -43,6 +48,8 @@ internal sealed class CpuCoreCard : CardPanel
 
         _glyph = new Glyph { Kind = GlyphKind.Cpu, BackColor = Theme.Card };
         Controls.Add(_glyph);
+        _detailed = Settings.GetCpuClocksDetailed();
+        _glyph.MakeButton("Show or hide the P and E core clocks", ToggleDetail);
 
         // Hero number: the CPU's highest live effective clock in GHz (or "–" when the
         // platform exposes no per-core clock sensors — true on many Intel systems,
@@ -57,12 +64,12 @@ internal sealed class CpuCoreCard : CardPanel
         Controls.Add(_strip);
 
         // Average-utilisation bar: the exact same control used by every temperature card,
-        // animated on the form's shared 30 fps tick via CardEntry.Bar.
+        // animated on the form's shared tick via CardEntry.Bar.
         _bar = new LoadBar { Height = UiLayout.BarHeight };
         Controls.Add(_bar);
 
         // Help-mode tooltips (hidden until the header's "?" turns help mode on).
-        HelpTips.Register(_glyph, "CPU core configuration (P/E cores)");
+        HelpTips.Register(_glyph, "Click to switch between the peak clock alone and the peak clock with the average P-core and E-core clocks");
         HelpTips.Register(_bar, "Average utilisation across all cores");
         HelpTips.Register(_strip, "Per-core utilisation — one bar per core");
 
@@ -92,42 +99,60 @@ internal sealed class CpuCoreCard : CardPanel
         _bar.Bounds = new Rectangle(pad + 2, barTop, Math.Max(20, w - (pad + 2) * 2), barH);
 
         // Per-core strip: directly above the bar, separated by a small breathing gap.
-        int stripH = CardScale.L(24, s);
+        int stripH = Math.Min(CardScale.L(StripHeight, s), (int)((barTop - _title.Bottom) * StripShare));
         _strip.Bounds = new Rectangle(pad + 2, barTop - CardScale.L(6, s) - stripH, Math.Max(20, w - (pad + 2) * 2), stripH);
 
-        // Big clock number: shared fit logic with the temp cards (shrinks only when the
-        // card is genuinely too short), left-anchored at the padding.
-        int titleBottom = CardScale.L(UiLayout.TitleTop, s) + UiLayout.TitleBandH(s, f.Title);
-        UiLayout.FitBigTemp(_big, titleBottom, _strip.Top, s, pad, reserveRing: false);
-        _big.BringToFront();
-
-        // Detail lines top-right, under the glyph — same position as the storage/health
-        // cards' read/write blocks, so the right column reads consistently.
-        int subY = CardScale.L(UiLayout.GlyphTop + UiLayout.GlyphSize + 4, s);
-        int subGap = CardScale.L(4, s);
-        var (subFont, _, _) = UiLayout.FitSubStack(f.Sub, Math.Max(0, _strip.Top - subY - subGap), lines: 2);
-        _sub.Font = subFont;
-        _sub.ExtraLineSpacing = CardScale.L(3, s);
-        _sub.Size = new Size(0, _sub.PreferredHeight); // AutoSize refresh at the chosen font
-        _subY = subY;
-        _subPad = pad;
-        PositionSub();
-
-        // The detail line is an optional element: when the card is genuinely too short to
-        // host it without colliding with the per-core strip (vertically) or the hero
-        // number (horizontally), hide it entirely rather than let it be sliced into
-        // fragments. At any normal card size it is always shown.
-        bool vFits = subY + _sub.PreferredHeight <= _strip.Top - subGap;
-        bool hFits = _sub.Left >= _big.Right + CardScale.L(6, s);
-        _sub.Visible = vFits && hFits;
+        PlaceClocks();
     }
 
-    /// <summary>Right-aligns the detail lines against the card edge. Must run AFTER every
-    /// _sub.Text change so PreferredWidth is measured with the current font.</summary>
-    private void PositionSub()
+    /// <summary>Switches the P/E clocks on or off. Remembered between launches.</summary>
+    private void ToggleDetail()
     {
-        _sub.Location = new Point(Math.Max(0, ClientSize.Width - _subPad - _sub.PreferredWidth), _subY);
+        _detailed = !_detailed;
+        Settings.SetCpuClocksDetailed(_detailed);
+        PlaceClocks();
     }
+
+    /// <summary>
+    /// Places the clocks between the title and the core strip. Alone, the headline clock is as
+    /// large as the card allows. With the P/E clocks on, both share one row: the P/E clocks
+    /// take what they need (up to half) and the headline shrinks to fit the rest, so neither
+    /// is ever hidden or overlapped.
+    /// </summary>
+    private void PlaceClocks()
+    {
+        int w = ClientSize.Width;
+        float s = CardScale.Factor(w, ClientSize.Height);
+        int pad = CardScale.L(UiLayout.Padding, s);
+        int gap = CardScale.L(ClockGap, s);
+        int bottom = _strip.Top - CardScale.L(4, s);
+        _shape = Shape();
+
+        _sub.Visible = _detailed;
+        if (!_detailed)
+        {
+            UiLayout.PlaceHero(_big, _title.Bottom, _strip.Top, s, pad);
+            return;
+        }
+
+        // The P/E clocks sit under the glyph, or to its left when there's no height for that.
+        string widest = UiLayout.WidestDigits(_sub.Text);
+        var sub = UiLayout.FitSubStack(ScaledFonts.Get(s).Sub, bottom - _title.Bottom, lines: 1).font;
+        bool underGlyph = _glyph.Bottom + sub.Height <= bottom;
+        int right = underGlyph ? w - pad : _glyph.Left - gap / 2;
+        int row = right - pad - gap;
+
+        _sub.Font = UiLayout.FitSubWidth(sub, widest, (int)(row * DetailShare));
+        int subW = TextRenderer.MeasureText(widest, _sub.Font).Width;
+        UiLayout.PlaceHero(_big, _title.Bottom, _strip.Top, s, pad, maxWidth: row - subW);
+
+        // Centred on the headline so the two read as one line.
+        int middle = _big.Top + _big.Font.Height / 2 - _sub.Font.Height / 2;
+        int top = Math.Min(bottom - _sub.Font.Height, Math.Max(underGlyph ? _glyph.Bottom : _title.Bottom, middle));
+        _sub.Location = new Point(right - _sub.PreferredWidth, top);
+    }
+
+    private string Shape() => UiLayout.WidestDigits(_big.Text + "|" + _sub.Text);
 
     /// <summary>Renders one live snapshot: big clock number, detail lines, per-core
     /// strip and the average-utilisation bar. All inputs come from the form's Gather pass.</summary>
@@ -156,7 +181,7 @@ internal sealed class CpuCoreCard : CardPanel
         else line1 = $"avg {s.ClockAvgMHz / 1000.0:0.00} GHz";
 
         _sub.Text = line1;
-        PositionSub();
+        if (Shape() != _shape) PlaceClocks(); // e.g. "–" became a reading
 
         // Per-core strip.
         if (s.CoreCount > 0)
@@ -170,7 +195,7 @@ internal sealed class CpuCoreCard : CardPanel
         {
             double sum = 0;
             for (int i = 0; i < s.CoreCount; i++) sum += s.CoreLoads![i];
-            _bar.Value = Math.Clamp(sum / s.CoreCount / 100.0, 0.0, 1.0);
+            _bar.Value = Percent.ToFraction(sum / s.CoreCount);
         }
         else
         {

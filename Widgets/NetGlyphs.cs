@@ -13,9 +13,8 @@ namespace HwMonitor;
 /// grey — the same on/off pattern the padlock button uses.
 ///
 /// Both symbols are the user-provided artwork (wifi_icon.png and ethernet_icon.png),
-/// shipped as alpha masks: white RGB with the shape encoded purely in the alpha channel.
-/// The runtime tints them at paint time; the glow halo is a real box-blurred copy of the
-/// mask (see GetGlow), cached per glyph and on-screen pixel size.
+/// shipped as alpha masks: the shape lives purely in the alpha channel. The artwork is
+/// scaled to its exact on-screen size once (see GetShape), then tinted or blurred.
 /// </summary>
 internal sealed class NetGlyphs : Control
 {
@@ -44,22 +43,33 @@ internal sealed class NetGlyphs : Control
         BackColor = Theme.Card;
     }
 
+    // The two symbols sit inside _box. The control itself is larger, so the glow around them
+    // has room to fade out instead of being cut off at the control's edge.
+    private Rectangle _box;
+
+    /// <summary>Places the symbols in <paramref name="box"/> (card coordinates), extending the
+    /// control around it for the glow but never below <paramref name="maxBottom"/>.</summary>
+    internal void Place(Rectangle box, int maxBottom)
+    {
+        int symbol = (int)Math.Ceiling(SymbolUnits / CellUnits * box.Height);
+        int room = HaloPad(symbol, symbol);
+        var bounds = Rectangle.FromLTRB(box.Left - room, Math.Max(0, box.Top - room), box.Right + room,
+            Math.Max(box.Bottom, Math.Min(box.Bottom + room, maxBottom)));
+        _box = new Rectangle(box.X - bounds.X, box.Y - bounds.Y, box.Width, box.Height);
+        Bounds = bounds;
+        Invalidate();
+    }
+
+    private const float CellUnits = 26f;   // design cell of one symbol, as for every other glyph
+    private const float SymbolUnits = 22f; // drawn width inside that cell
+
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        int w = ClientSize.Width, h = ClientSize.Height;
-        if (w < 8 || h < 8) return;
-
-        // Both glyphs live in a shared 26x26 design space, scaled by the control height so
-        // they stay proportionate to every other glyph in the app.
-        float s = h / 26f;
-        float gap = w >= 52f * s ? (w - 52f * s) : 4f * s;
-        float total = 52f * s + gap;
-        float x0 = MathF.Max(0f, (w - total) / 2f);
-
-        DrawMaskedGlyph(g, x0, s, "wifi_icon.png", _wifiGlow, 22f);
-        DrawMaskedGlyph(g, x0 + 26f * s + gap, s, "ethernet_icon.png", _ethGlow, 22f);
+        if (_box.Width < 8 || _box.Height < 8) return;
+        float s = _box.Height / CellUnits;
+        float cell = CellUnits * s;
+        DrawSymbol(e.Graphics, new RectangleF(_box.X, _box.Y, cell, cell), "wifi_icon.png", _wifiGlow);
+        DrawSymbol(e.Graphics, new RectangleF(Math.Max(_box.X + cell, _box.Right - cell), _box.Y, cell, cell), "ethernet_icon.png", _ethGlow);
     }
 
     // ---- embedded-glyph artwork pipeline (WiFi + Ethernet) --------------------------------
@@ -71,22 +81,10 @@ internal sealed class NetGlyphs : Control
     // drawing by the CONTENT box instead of the canvas normalises both glyphs to the same
     // design footprint regardless of how much padding the art file happens to include.
     private static readonly Dictionary<string, Rectangle> _maskBBox = new();
-    // Cache key: (mask, tint colour, opacity percent). The glow passes need the same tint at
-    // reduced alpha; baking that into cached bitmaps keeps the paint path to plain
-    // DrawImage calls. (.NET's System.Drawing.Common has no DrawImage overload taking
-    // an ImageAttributes, so colour-matrix alpha scaling at paint time isn't an option.)
-    // Cap-and-clear guards on both caches, same policy as Gfx.cs: the glow key includes the
-    // glyph's exact on-screen pixel size, so every window-resize step that changes the glyph
-    // size would otherwise cache one more blurred halo bitmap forever (slow memory + GDI
-    // growth over a long session). Overflow simply drops the cache; the GC reclaims handles.
+    // Finished bitmaps, keyed by artwork, on-screen pixel size, colour and whether it is the
+    // glow. Capped like Gfx.cs, because every window-resize step adds a new size.
     private const int CacheLimit = 64;
-
-    private static readonly Dictionary<(Bitmap, Color, int), Bitmap> _tinted = new();
-    // Cache key: (resource name, pixel width, pixel height, halo tint). The glow halo is a
-    // REAL blur of the shape mask (see GetGlow) — hard-edged scaled copies of the crisp line
-    // art would read as ghost doubled outlines, not bloom. The tint is part of the key so the
-    // blue and amber states each get their own coloured halo.
-    private static readonly Dictionary<(string, int, int, Color), Bitmap> _glows = new();
+    private static readonly Dictionary<(string, int, int, Color, bool), Bitmap> _art = new();
 
     /// <summary>Loads an embedded glyph PNG once. The PNGs ship pre-cropped and
     /// alpha-normalised (white RGB, shape encoded purely in the alpha channel), so the
@@ -149,114 +147,73 @@ internal sealed class NetGlyphs : Control
         return bbox;
     }
 
-    /// <summary>Returns a tinted copy of <paramref name="mask"/> (RGB replaced with
-    /// <paramref name="c"/>, alpha scaled by <paramref name="alphaPercent"/>). Cached per
-    /// (mask, colour, opacity).</summary>
-    internal static Bitmap GetTinted(Bitmap mask, Color c, int alphaPercent = 100)
+    /// <summary>The artwork's shape at an exact pixel size, as opacity 0..255, surrounded by
+    /// <paramref name="pad"/> empty pixels. Each output pixel averages all the artwork beneath
+    /// it. GDI+ scaling instead reads past the artwork's edge and fades its outermost lines,
+    /// which is what made the top and left of the WiFi arcs disappear.</summary>
+    private static float[] GetShape(string resourceName, int pw, int ph, int pad)
     {
-        var key = (mask, c, alphaPercent);
-        lock (_tinted)
-        {
-            if (_tinted.TryGetValue(key, out var cached)) return cached;
-        }
-        var outBmp = new Bitmap(mask.Width, mask.Height, PixelFormat.Format32bppArgb);
-        var rect = new Rectangle(0, 0, mask.Width, mask.Height);
-        BitmapData srcBd = mask.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        BitmapData dstBd = outBmp.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            int len = Math.Abs(srcBd.Stride) * mask.Height;
-            var buf = new byte[len];
-            Marshal.Copy(srcBd.Scan0, buf, 0, len);
-            for (int i = 0; i + 3 < len; i += 4) // BGRA order: B, G, R, A
+        var mask = GetMask(resourceName);
+        var box = GetMaskBBox(resourceName);
+        var bd = mask.LockBits(new Rectangle(0, 0, mask.Width, mask.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        int stride = Math.Abs(bd.Stride);
+        var src = new byte[stride * mask.Height];
+        try { Marshal.Copy(bd.Scan0, src, 0, src.Length); }
+        finally { mask.UnlockBits(bd); }
+
+        int cw = pw + 2 * pad;
+        var shape = new float[cw * (ph + 2 * pad)];
+        double sx = box.Width / (double)pw, sy = box.Height / (double)ph;
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++)
             {
-                buf[i] = c.B;
-                buf[i + 1] = c.G;
-                buf[i + 2] = c.R;
-                buf[i + 3] = (byte)(buf[i + 3] * alphaPercent / 100); // scale the shape-mask alpha
+                double x0 = box.X + x * sx, x1 = x0 + sx, y0 = box.Y + y * sy, y1 = y0 + sy;
+                double sum = 0;
+                for (int v = (int)y0; v < Math.Min(box.Bottom, Math.Ceiling(y1)); v++)
+                    for (int u = (int)x0; u < Math.Min(box.Right, Math.Ceiling(x1)); u++)
+                        sum += src[v * stride + u * 4 + 3]
+                             * (Math.Min(x1, u + 1) - Math.Max(x0, u)) * (Math.Min(y1, v + 1) - Math.Max(y0, v));
+                // Lines thinner than a pixel average out faint; lift them so they stay visible.
+                shape[(y + pad) * cw + x + pad] = 255f * (float)Math.Pow(sum / (sx * sy * 255.0), ThinLineLift);
             }
-            Marshal.Copy(buf, 0, dstBd.Scan0, len);
-        }
-        finally
-        {
-            mask.UnlockBits(srcBd);
-            outBmp.UnlockBits(dstBd);
-        }
-        lock (_tinted)
-        {
-            if (_tinted.Count >= CacheLimit) _tinted.Clear();
-            _tinted[key] = outBmp;
-        }
-        return outBmp;
+        return shape;
     }
 
-    /// <summary>Returns a tint-RGB bitmap of the glyph's shape at on-screen pixel size,
-    /// with a real box-blurred, falloff-shaped alpha channel — the glow halo. Blurring the
-    /// ALPHA (not the RGB) keeps the colouring pipeline simple.</summary>
-    private static Bitmap GetGlow(string resourceName, int pw, int ph, Color tint)
+    private const double ThinLineLift = 0.5; // below 1 brightens partly covered pixels
+
+    /// <summary>Space the glow needs on each side of a symbol of this size.</summary>
+    private static int HaloPad(int pw, int ph) => 2 * HaloRadius(pw, ph) + 2;
+    private static int HaloRadius(int pw, int ph) => Math.Max(1, Math.Min(pw, ph) / 8);
+
+    /// <summary>The artwork in one colour at an exact pixel size: crisp, or as the soft glow
+    /// drawn behind it (which is HaloPad larger on every side). Cached.</summary>
+    private static Bitmap GetArt(string resourceName, int pw, int ph, Color c, bool glow = false)
     {
-        var key = (resourceName, pw, ph, tint);
-        lock (_glows)
+        var key = (resourceName, pw, ph, c, glow);
+        if (_art.TryGetValue(key, out var cached)) return cached;
+
+        int pad = glow ? HaloPad(pw, ph) : 0;
+        int w = pw + 2 * pad, h = ph + 2 * pad;
+        var shape = GetShape(resourceName, pw, ph, pad);
+        if (glow)
         {
-            if (_glows.TryGetValue(key, out var cached)) return cached;
+            BoxBlur(shape, w, h, HaloRadius(pw, ph), 2);
+            // Squared falloff: bright at the strokes, cleared between them.
+            for (int i = 0; i < shape.Length; i++) shape[i] = shape[i] * shape[i] / 255f;
         }
-        var mask = GetMask(resourceName);
-        var bbox = GetMaskBBox(resourceName);
-        // The halo canvas is padded by P on every side so the box blur has transparent
-        // margin to fade into. Without padding, glyphs whose strokes touch the mask edge
-        // (the Ethernet jack's square outline) get hard-clipped by the bitmap boundary,
-        // which reads as a sharp coloured square around the glyph.
-        int radius = Math.Max(1, Math.Min(pw, ph) / 8);
-        int pad = 2 * radius + 2;
-        int cw = pw + 2 * pad, ch = ph + 2 * pad;
-        var small = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
-        using (var gg = Graphics.FromImage(small))
-        {
-            gg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            gg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-            gg.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
-            // Draw only the CONTENT box of the mask, scaled to pw×ph — not the full canvas,
-            // whose transparent padding would shrink the halo relative to the crisp glyph.
-            gg.DrawImage(mask, new Rectangle(pad, pad, pw, ph), bbox, GraphicsUnit.Pixel);
-        }
-        var rect = new Rectangle(0, 0, cw, ch);
-        BitmapData bd = small.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         try
         {
-            // NOTE: the buffer must span the FULL padded canvas height (ch), not ph.
-            // Sizing it by ph left the bottom 2*pad rows as the raw white mask (untinted),
-            // which showed through as white lines in the bottom half of every glowing glyph.
-            int len = Math.Abs(bd.Stride) * ch;
-            var buf = new byte[len];
-            Marshal.Copy(bd.Scan0, buf, 0, len);
-            // Pull the alpha out, blur it separably (two box passes ~ gaussian-ish), then
-            // apply a squared falloff curve v = a²/255. The curve keeps the halo bright right
-            // at the strokes but pushes the blur bleed INSIDE dense glyphs' interiors down to
-            // a faint wash. RGB is written as the caller's glow tint so the halo is actually
-            // coloured (blue/amber), never white. NOTE: both pixel loops below must iterate
-            // from byte 0 — an `i = 3` start shifts every write by one byte (tint B lands in
-            // the alpha channel), which is what produced the opaque filled square bug.
-            var alpha = new float[cw * ch];
-            for (int p = 0, i = 0; i + 3 < len; i += 4, p++) alpha[p] = buf[i + 3];
-            BoxBlur(alpha, cw, ch, radius, 2);
-            for (int p = 0, i = 0; i + 3 < len; i += 4, p++)
-            {
-                int a = (int)alpha[p];
-                int v = a * a / 255; // squared falloff: bright at the strokes, cleared between them
-                buf[i] = tint.B; buf[i + 1] = tint.G; buf[i + 2] = tint.R; buf[i + 3] = (byte)v;
-            }
-            Marshal.Copy(buf, 0, bd.Scan0, len);
+            var buf = new int[w * h]; // 32bpp rows are never padded
+            for (int i = 0; i < buf.Length; i++) buf[i] = Color.FromArgb((int)Math.Clamp(shape[i], 0f, 255f), c).ToArgb();
+            Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
         }
-        finally
-        {
-            small.UnlockBits(bd);
-        }
-        lock (_glows)
-        {
-            if (_glows.Count >= CacheLimit) _glows.Clear();
-            _glows[key] = small;
-        }
-        return small;
+        finally { bmp.UnlockBits(bd); }
+
+        if (_art.Count >= CacheLimit) _art.Clear();
+        return _art[key] = bmp;
     }
 
     /// <summary>Separable box blur over a w×h float alpha plane, applied <paramref name="passes"/>
@@ -293,54 +250,23 @@ internal sealed class NetGlyphs : Control
         }
     }
 
-    /// <summary>Draws an embedded glyph centred in its 26-unit design cell: a single
-    /// full-opacity tinted image when off (dim grey), or a soft bloom (wide faint pass, mid
-    /// pass, bright core) when glowing — the same layered look the other glyphs use.
-    /// Opacity of the bloom passes is baked into the cached bitmaps, so these are plain
-    /// DrawImage calls.</summary>
-    private static void DrawMaskedGlyph(Graphics g, float x, float s, string maskResource, Color? glow, float widthUnits)
+    /// <summary>Draws embedded artwork centred in a cell at the given width, keeping its own
+    /// proportions. Positions are whole pixels, so the prepared artwork is copied 1:1.</summary>
+    internal static void DrawArt(Graphics g, RectangleF cell, string resourceName, Color ink, float width, Color? glow = null)
     {
-        var mask = GetMask(maskResource);
-        var bbox = GetMaskBBox(maskResource);
-        var img = GetTinted(mask, glow ?? Theme.GlyphInk);
-        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-        g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
-
-        // The drawing aspect comes from the CONTENT box, not the canvas: the two source
-        // PNGs carry different transparent padding, and scaling by canvas dimensions is
-        // what made one glyph read smaller/misshapen against the other.
-        float aspect = bbox.Width / (float)bbox.Height;
-        // Width is the requested design-space width; height follows the artwork's own
-        // aspect ratio; centred in the 26-unit cell on both axes.
-        float dw = widthUnits * s;
-        float dh = dw / aspect;
-        float dx = x + (26f - widthUnits) / 2f * s;
-        // dh is in PIXELS but 26 is in design units — the vertical centring must convert
-        // between the two. (A previous `(26f - dh) / 2f` mixed the two units, which pushed
-        // the glyph above the control's top edge and clipped it whenever the scale > 1.)
-        float dy = (26f * s - dh) / 2f;
-
-        if (glow is null)
+        var box = GetMaskBBox(resourceName);
+        int pw = Math.Max(4, (int)MathF.Round(width));
+        int ph = Math.Max(4, (int)MathF.Round(width * box.Height / box.Width));
+        int x = (int)MathF.Round(cell.X + (cell.Width - pw) / 2f);
+        int y = (int)MathF.Round(cell.Y + (cell.Height - ph) / 2f);
+        if (glow is { } tint)
         {
-            g.DrawImage(img, new RectangleF(dx, dy, dw, dh), bbox, GraphicsUnit.Pixel);
-            return;
+            int pad = HaloPad(pw, ph);
+            g.DrawImage(GetArt(resourceName, pw, ph, tint, glow: true), new Rectangle(x - pad, y - pad, pw + 2 * pad, ph + 2 * pad));
         }
-
-        // Glow: ONE blurred halo pass beneath the crisp core. The halo uses a real
-        // box-blurred, squared-falloff copy of the mask (see GetGlow), so it reads as a
-        // soft bloom around the strokes without filling the glyph's interior. A second
-        // stacked pass was removed: it only compounded the interior fill.
-        int pw = Math.Max(4, (int)MathF.Round(dw));
-        int ph = Math.Max(4, (int)MathF.Round(dh));
-        Bitmap halo = GetGlow(maskResource, pw, ph, glow.Value);
-        // The halo canvas carries `pad` pixels of transparent margin around the mask
-        // (same formula as GetGlow), so drawing it 1:1 at that offset keeps the halo
-        // registered exactly behind the crisp glyph, with the blur free to fade out
-        // instead of being hard-clipped at a bitmap edge.
-        int radius = Math.Max(1, Math.Min(pw, ph) / 8);
-        int pad = 2 * radius + 2;
-        g.DrawImage(halo, dx - pad, dy - pad, halo.Width, halo.Height);
-        g.DrawImage(img, new RectangleF(dx, dy, dw, dh), bbox, GraphicsUnit.Pixel);
+        g.DrawImage(GetArt(resourceName, pw, ph, ink), new Rectangle(x, y, pw, ph));
     }
+
+    private static void DrawSymbol(Graphics g, RectangleF cell, string resourceName, Color? glow) =>
+        DrawArt(g, cell, resourceName, glow ?? Theme.GlyphInk, SymbolUnits / CellUnits * cell.Width, glow);
 }

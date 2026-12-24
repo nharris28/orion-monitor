@@ -174,8 +174,8 @@ internal sealed class NetworkCard : CardPanel, IFetchable
 
         int ggw = CardScale.L(UiLayout.NetGlyphW, s);
         int ggh = CardScale.L(UiLayout.GlyphSize, s);
-        _glyphs.Size = new Size(ggw, ggh);
-        _glyphs.Location = new Point(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s));
+        int chartTop = _title.Bottom + CardScale.L(6, s);
+        _glyphs.Place(new Rectangle(w - ggw - pad, CardScale.L(UiLayout.GlyphTop, s), ggw, ggh), maxBottom: chartTop);
 
         // ---- legend text ----
         // Every legend item renders at the standard sub font — the SAME size every other
@@ -199,19 +199,6 @@ internal sealed class NetworkCard : CardPanel, IFetchable
         // DPI and never flips on a data tick — only on resize.
         bool wide = w >= WideRatesNeeded(f.Sub, gap, pad);
         if (wide != _wideRates) { _wideRates = wide; ApplyRatesText(); }
-        var (subBoxH, _) = UiLayout.SubMetrics(null!, f.Sub);
-
-        // Title row: link + IP, right-aligned against the glyph pair. If the row is too
-        // tight for the full IP string, ellipsise the IP (never relocate it).
-        int slotRight = _glyphs.Left - gap;
-        int titleTextRight = pad + TextRenderer.MeasureText(_title.Text, _title.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
-        int avail = slotRight - gap - titleTextRight;
-        int needTop = _link.PreferredWidth + gap + _ip.PreferredWidth;
-        if (needTop > avail && avail > 0)
-        {
-            int ipMax = avail - _link.PreferredWidth - gap;
-            if (ipMax > 0) _ip.Text = EllipsizeToWidth(_ip.Text, _ip.Font, ipMax);
-        }
 
         // Bottom strip. Stacked mode: one two-line rate label LEFT-aligned under the
         // graph, flush with the chart's left edge (the card padding), each line
@@ -244,22 +231,53 @@ internal sealed class NetworkCard : CardPanel, IFetchable
             _rates.Location = new Point(pad + _dlGlyph.Width + gap, stripTop);
         }
         AlignRatesGlyphs();
-        // Title-row slot: link + IP right-aligned against the glyph pair, vertically
-        // centred on the title band — same text size as every other card's sub-lines.
-        int slotTop = _title.Top + (_title.Height - subBoxH) / 2;
-        PlaceRight(_ip, slotRight, slotTop);
-        PlaceRight(_link, _ip.Left - gap, slotTop);
+        PlaceTitleRow();
         int chartBottom = stripTop - Math.Max(2, CardScale.L(4, s));
 
         // The activity graph IS the card body: it fills everything between the title
         // band and the legend strip, edge to edge.
         int gw = w - pad * 2;
-        int chartTop = _title.Bottom + CardScale.L(6, s);
         bool graphOn = gw >= 44 && chartBottom - chartTop >= 22;
 
         _graph.Bounds = graphOn ? new Rectangle(pad, chartTop, gw, chartBottom - chartTop) : Rectangle.Empty;
         _graph.Visible = graphOn;
         _graph.AxisFont = f.Sub;
+    }
+
+    /// <summary>Anchors the title row (link speed, optional IP) against the glyph
+    /// pair's right edge. Extracted from Relayout because AutoSize labels grow
+    /// RIGHTWARD from their fixed Location: when a data tick writes a longer link
+    /// string after the row was placed, the label would creep over the glyph pair
+    /// until the next resize. ApplyFetch re-runs this whenever the title row's text
+    /// changes, so the row is pinned correctly at load — no resize required. Uses the
+    /// exact same expressions as Relayout so both call sites agree.</summary>
+    private void PlaceTitleRow()
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        float s = CardScale.Factor(w, h);
+        var f = ScaledFonts.Get(s);
+        int gap = Math.Max(6, CardScale.L(12, s));
+        int pad = CardScale.L(UiLayout.Padding, s);
+        _link.Font = f.Sub;
+        _ip.Font = f.Sub;
+
+        // If the row is too tight for the full IP string, ellipsise the IP (never relocate it).
+        int slotRight = w - pad - CardScale.L(UiLayout.NetGlyphW, s) - gap; // the glyph box, not its glow
+        int titleTextRight = pad + TextRenderer.MeasureText(_title.Text, _title.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        int avail = slotRight - gap - titleTextRight;
+        int needTop = _link.PreferredWidth + gap + _ip.PreferredWidth;
+        if (needTop > avail && avail > 0)
+        {
+            int ipMax = avail - _link.PreferredWidth - gap;
+            if (ipMax > 0) _ip.Text = EllipsizeToWidth(_ip.Text, _ip.Font, ipMax);
+        }
+
+        // Vertically centred on the title band — same text size as every other card's sub-lines.
+        var (subBoxH, _) = UiLayout.SubMetrics(null!, f.Sub);
+        int slotTop = _title.Top + (_title.Height - subBoxH) / 2;
+        PlaceRight(_ip, slotRight, slotTop);
+        PlaceRight(_link, _ip.Left - gap, slotTop);
     }
 
     /// <summary>Shortens <paramref name="text"/> with a trailing ellipsis until it fits
@@ -431,6 +449,7 @@ internal sealed class NetworkCard : CardPanel, IFetchable
             _graph.Clear();
             _title.Text = _pendingTitle;
             UpdateIpLine();
+            PlaceTitleRow(); // title width feeds the IP ellipsis math — re-pin the row
         }
         _glyphs.WifiGlow = _pendWifiGlow;
         _glyphs.EthernetGlow = _pendEthGlow;
@@ -443,7 +462,12 @@ internal sealed class NetworkCard : CardPanel, IFetchable
         {
             SetRatesText("–", "–");
         }
-        _link.Text = "link " + (_pendLinkSp > 0 ? RateFmt.Rate(_pendLinkSp) : "–");
+        // Re-anchor the title row when its text CHANGES: AutoSize labels grow rightward
+        // from a fixed Location, so a longer link string written after the row was placed
+        // would creep over the glyph pair until the next resize. Link speed is stable,
+        // so this only fires on rare text changes — not per-tick churn.
+        string linkText = "link " + (_pendLinkSp > 0 ? RateFmt.Rate(_pendLinkSp) : "–");
+        if (linkText != _link.Text) { _link.Text = linkText; PlaceTitleRow(); }
         AlignRatesGlyphs();
     }
 

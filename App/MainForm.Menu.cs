@@ -41,16 +41,16 @@ public sealed partial class MainForm
     private T? FindCardPanel<T>(string id) where T : CardPanel => FindCard(id)?.Panel as T;
     private IEnumerable<T> FindCardPanels<T>(string id) where T : CardPanel => FindCards(id).Select(e => e.Panel).OfType<T>();
 
-    private CardEntry CreateCardEntry(string id) => id switch
+    private CardEntry CreateCardEntry(string id, string? device) => id switch
     {
         "cpu" => CreateBasicCard("cpu", GlyphKind.Cpu),
-        "cpucore" => CreateSelectorCard(new CpuCoreCard(), "cpucore"),
+        "cpucore" => CreateSelectorCard(new CpuCoreCard(), "cpucore", device),
         "ram" => CreateBasicCard("ram", GlyphKind.Ram),
-        "gpu" => CreateSelectorCard(new GpuSelector(), "gpu"),
-        "power" => CreateSelectorCard(new PowerCard(), "power"),
-        "storage" => CreateSelectorCard(new DriveSelector(), "storage"),
-        "health" => CreateSelectorCard(new HealthCard(), "health"),
-        "net" => CreateSelectorCard(new NetworkCard(), "net"),
+        "gpu" => CreateSelectorCard(new GpuSelector(), "gpu", device),
+        "power" => CreateSelectorCard(new PowerCard(), "power", device),
+        "storage" => CreateSelectorCard(new DriveSelector(), "storage", device),
+        "health" => CreateSelectorCard(new HealthCard(), "health", device),
+        "net" => CreateSelectorCard(new NetworkCard(), "net", device),
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, "Unknown card id")
     };
 
@@ -70,20 +70,27 @@ public sealed partial class MainForm
 
     /// <summary>The selector cards (GPU / storage drive): they own their internals, so
     /// only the bar and ring are registered for the shared animation pass.</summary>
-    private CardEntry CreateSelectorCard(CardPanel panel, string id)
+    private CardEntry CreateSelectorCard(CardPanel panel, string id, string? device)
     {
         var entry = new CardEntry { Panel = panel };
+        if (panel is IDeviceCard picker)
+        {
+            picker.PreferDevice(device); // before Populate, which applies it
+            picker.DeviceChanged += SaveCards;
+        }
         switch (panel)
         {
             case GpuSelector g:
                 entry.Bar = g.GetBar();
                 entry.Ring = g.GetRing();
+                entry.Relayout = g.Relayout;
                 g.RenameRequested += () => RenameDevice(g.Picker, g.SelectedRealName, "gpu", g.SelectedDisplayName(), g.RefreshTemps);
                 if (_computer != null) g.Populate(_computer.Hardware);
                 break;
             case DriveSelector d:
                 entry.Bar = d.GetBar();
                 entry.Ring = d.GetRing();
+                entry.Relayout = d.Relayout;
                 d.RenameRequested += () => RenameDevice(d.Picker, d.SelectedRealName, "storage", d.SelectedDisplayName(), d.RefreshTemps);
                 if (_computer != null) d.Populate(_computer.Hardware);
                 break;
@@ -108,13 +115,28 @@ public sealed partial class MainForm
         return entry;
     }
 
-    private void CreateAndRegisterCard(string id)
+    /// <summary>Saves the arrangement together with the device each card shows.</summary>
+    private void SaveCards() =>
+        Settings.SetCards(_cardOrder, _cards.Select(e => (e.Panel as IDeviceCard)?.DeviceKey ?? "").ToList());
+
+    /// <summary>Builds every card in the saved order, each showing its remembered device.</summary>
+    private void CreateSavedCards()
     {
-        CardEntry entry = CreateCardEntry(id);
+        for (int slot = 0; slot < _cardOrder.Length; slot++)
+            CreateAndRegisterCard(_cardOrder[slot], Settings.GetCardDevice(slot));
+    }
+
+    private void CreateAndRegisterCard(string id, string? device = null)
+    {
+        CardEntry entry = CreateCardEntry(id, device);
         entry.Id = id;
         _cards.Add(entry); // _cards stays index-aligned with _cardOrder
         _monitorPanel.Controls.Add(entry.Panel);
         AttachCloseButton(entry);
+        // WinForms makes every custom control a Tab stop by default. Gauges, graphs and icons
+        // only display things, so Tab should visit just the parts the user can operate.
+        foreach (Control c in entry.Panel.Controls)
+            if (c is not (PressableControl or TitleDropdown)) c.TabStop = false;
     }
 
     /// <summary>Attaches the circled-X remove button (visible only in move mode) and keeps
@@ -142,7 +164,7 @@ public sealed partial class MainForm
         // (e.g. two storage cards, each showing a different drive).
         CreateAndRegisterCard(id);
         _cardOrder = _cardOrder.Concat(new[] { id }).ToArray();
-        Settings.SetCardOrder(_cardOrder);
+        SaveCards();
         ResizeForCardCount();
         LayoutMonitorPanel();
         ApplyMoveModeVisuals();
@@ -159,7 +181,7 @@ public sealed partial class MainForm
         _monitorPanel.Controls.Remove(entry.Panel);
         entry.Panel.Dispose();
         _cardOrder = _cardOrder.Where((_, i) => i != idx).ToArray();
-        Settings.SetCardOrder(_cardOrder);
+        SaveCards();
         ResizeForCardCount();
         LayoutMonitorPanel();
         ApplyMoveModeVisuals();
@@ -177,7 +199,7 @@ public sealed partial class MainForm
             e.Panel.Dispose();
         }
         _cards.Clear();
-        foreach (string id in _cardOrder) CreateAndRegisterCard(id);
+        CreateSavedCards();
     }
 
     /// <summary>Grows/shrinks the window by whole row pitches so the card grid keeps its
@@ -236,11 +258,9 @@ public sealed partial class MainForm
             // curved boundary, and a 1px Line-coloured border is painted along the same path
             // in the form's Paint handler. No square inner layers, so the curved corner is
             // the final visual containment at every corner.
-            const int rowH = 30, headH = 24, groupGap = 6;
+            float scale = UiLayout.ChromeScale(DeviceDpi);
+            int rowH = CardScale.L(30, scale), headH = CardScale.L(24, scale), groupGap = CardScale.L(6, scale);
 
-            // Total height: per group — one heading row + its item rows, plus a small gap
-            // between groups. Computed from the group table so the menu stays in sync
-            // automatically if groups are ever added or removed.
             int contentH = groupGap;
             foreach (var grp in CardGroups) contentH += headH + grp.Items.Length * rowH + groupGap;
 
@@ -252,7 +272,8 @@ public sealed partial class MainForm
                 ShowInTaskbar = false,
                 TopMost = true,
                 BackColor = face,
-                Size = new Size(176, contentH)
+                KeyPreview = true, // Esc closes the menu whichever row has focus
+                Size = new Size(CardScale.L(176, scale), contentH)
             };
             var regionRect = new Rectangle(Point.Empty, form.Size);
             regionRect.Inflate(2, 2); // slightly larger than the painted shape, so the AA edge isn't hard-clipped
@@ -277,7 +298,7 @@ public sealed partial class MainForm
 
             // Build rows top-down, tracking rowY as we go. Headings are dimmed, smaller and
             // inert (no hover, default cursor) so they read clearly as grouping, not items;
-            // card rows are indented beneath their heading and keep the hover/click feel.
+            // card rows are indented beneath their heading.
             int rowY = 2;
 
             void AddHeading(string text)
@@ -288,7 +309,7 @@ public sealed partial class MainForm
                     AutoSize = false,
                     Bounds = new Rectangle(2, rowY, form.Width - 4, headH),
                     TextAlign = ContentAlignment.MiddleLeft,
-                    Padding = new Padding(10, 0, 0, 0),
+                    Padding = new Padding(CardScale.L(10, scale), 0, 0, 0),
                     Font = new Font("Segoe UI", 7.5f),
                     ForeColor = Theme.Lo,
                     BackColor = face
@@ -297,56 +318,20 @@ public sealed partial class MainForm
                 rowY += headH;
             }
 
-            void AddCardRow(string label, Action onClick)
+            // One row. A disabled row (a tray icon that is already showing) is dimmed and inert.
+            // Rows are inset 2px so the border stays visible around the whole list.
+            void AddRow(string label, bool enabled, Action onPick)
             {
-                // Card rows are always clickable — duplicates are allowed. Rows are inset 2px
-                // so the painted border line stays visible around the whole list.
-                var item = new Label
+                form.Controls.Add(new MenuRow(label, enabled, CardScale.L(22, scale), () => { close(); onPick(); })
                 {
-                    Text = label,
-                    AutoSize = false,
-                    Bounds = new Rectangle(2, rowY, form.Width - 4, rowH),
-                    TextAlign = ContentAlignment.MiddleLeft,
-                    Padding = new Padding(22, 0, 0, 0),
-                    Font = new Font("Segoe UI", 9f),
-                    ForeColor = Theme.Hi,
-                    BackColor = face,
-                    Cursor = Cursors.Hand
-                };
-                item.MouseEnter += (s, e) => item.BackColor = Theme.Hover;
-                item.MouseLeave += (s, e) => item.BackColor = face;
-                item.Click += (s, e) => { onClick(); close(); };
-                form.Controls.Add(item);
+                    Bounds = new Rectangle(2, rowY, form.Width - 4, rowH)
+                });
                 rowY += rowH;
             }
 
-            void AddTrayRow(string label, TempTrayIcon? icon)
-            {
-                // Tray rows: "add" means putting a removed icon back in the tray. While an
-                // icon is live the row is dimmed and inert; removal happens via the icon's
-                // own right-click menu ("Remove from System Tray").
-                bool live = icon != null && !icon.Removed;
-                var item = new Label
-                {
-                    Text = label,
-                    AutoSize = false,
-                    Bounds = new Rectangle(2, rowY, form.Width - 4, rowH),
-                    TextAlign = ContentAlignment.MiddleLeft,
-                    Padding = new Padding(22, 0, 0, 0),
-                    Font = new Font("Segoe UI", 9f),
-                    ForeColor = live ? Theme.Lo : Theme.Hi,
-                    BackColor = face,
-                    Cursor = live ? Cursors.Default : Cursors.Hand
-                };
-                if (!live)
-                {
-                    item.MouseEnter += (s, e) => item.BackColor = Theme.Hover;
-                    item.MouseLeave += (s, e) => item.BackColor = face;
-                    item.Click += (s, e) => { icon?.Restore(); close(); };
-                }
-                form.Controls.Add(item);
-                rowY += rowH;
-            }
+            // Tray rows put a removed icon back; removing is done from the icon's own menu.
+            void AddTrayRow(string label, TempTrayIcon? icon) =>
+                AddRow(label, icon is { Removed: true }, () => icon?.Restore());
 
             // The flat CardTypes list feeds the QA hook; the menu renders the grouped view.
             // Tray rows come from the live instance fields, matched by id against the group.
@@ -357,7 +342,7 @@ public sealed partial class MainForm
                 {
                     if (id == "cpu" && heading == "SYS TRAY") AddTrayRow(label, _cpuTray);
                     else if (id == "gpu" && heading == "SYS TRAY") AddTrayRow(label, _gpuTray);
-                    else AddCardRow(label, () => AddCard(id));
+                    else AddRow(label, true, () => AddCard(id));
                 }
             }
 
@@ -371,6 +356,7 @@ public sealed partial class MainForm
             form.Location = new Point(sp.X + _plusBtn.Width - form.Width, y);
             form.Show();
             form.Activate(); // take focus so clicking away raises Deactivate and closes the menu
+            form.SelectNextControl(null, true, true, false, false); // arrow keys work straight away
         }
         finally
         {

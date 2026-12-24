@@ -1,45 +1,64 @@
 # Orion Monitor
 
-A minimalist, monochrome hardware monitor for Windows that shows **live temperatures** and usage for your **CPU, GPU, RAM, and SSDs** — plus voltage, power, and drive read/write rates where your hardware exposes them.
+**A clean, fast hardware monitor for Windows — live temperatures, clocks, power, network and drive activity in one dark window.**
 
-## Features
+![Orion Monitor main window](docs/shot-main.png)
+*Main window (demo data shown in QA renders).* ![Settings window](docs/shot-settings.png)
+*Settings window: Card Preferences, Diagnostics, Application.*
 
-- **Live temperature bars** with a heat-map gradient that shifts red as a component approaches its safe limit (CPU/GPU 100 °C, SSD 80 °C, RAM 95 °C).
-- **Usage rings** for CPU / RAM / GPU load and for the space used on the selected drive.
-- **Multi-GPU and multi-drive** — click a card's title to switch between GPUs or drives; the selection is pinned to the top of the list.
-- **Live read/write graph** for the selected drive, with a configurable time window (5–300 s).
-- **Rename any card** (right-click a card title) — your names persist between launches.
-- **Temperature units**: Celsius, Fahrenheit, or Kelvin.
-- **Per-user install** (no administrator rights needed to install) and a diagnostic log (off by default).
-- Built on the open-source [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) library.
+## Why Orion Monitor?
 
-## Requirements
+- **Dark, minimal, DPI-aware** — built with Windows Forms on .NET 8; renders crisply at any display scaling.
+- **Every card is optional** — build your dashboard from the `+` menu and drag cards into any order.
+- **Honest numbers** — real sensor readings, clearly labeled estimates, nothing fabricated.
+- **Light on the system** — cached fonts, brushes and glyphs; slow hardware I/O runs off the UI thread.
 
-- Windows 10 or later (x64).
-- The installer ships the .NET 8 runtime self-contained, so there is nothing else to install.
+## Cards
 
-## Getting started
+| Card | Shows |
+| --- | --- |
+| **CPU** | Temperature with heat-map bar, load, voltage and package power |
+| **Clocks** | Per-core frequency grid with P-core / E-core divider on hybrid CPUs |
+| **GPU** | Temperature, load, hotspot, voltage, board power — multi-GPU aware, eGPU toggle |
+| **RAM** | Usage, used/total, and a physical slot map (A1/B1/… with capacity, vacant slots hollow) |
+| **Storage** | Drive temperature, SMART health, live read/write graph, used/total |
+| **Network** | Adapter picker, link speed, Wi-Fi/Ethernet state, up/down traffic graph |
+| **Power** | Stacked area chart of CPU + GPU draw with an estimated system total |
 
-1. Run the installer, or launch the desktop / Start Menu shortcut.
-2. Windows will ask for permission to run with administrator rights — click **Yes**. The app needs this to read your hardware sensors.
-3. The **Monitor** tab shows live readings; the **Options** tab has units, logging, and graph-window settings.
+Extras: system-tray temperature icons (color-coded like the on-screen bars), card renaming, a lock to freeze your layout, °C/°F/K units, start-with-Windows, start-minimized, always-on-top, a `?` help mode that explains any element on hover, and a built-in updater with SHA256-verified downloads.
 
-## About the Windows security prompt
+## Install
 
-If you see "Windows protected your PC" or "Unknown publisher," that is expected: Orion Monitor is not code-signed (code signing requires a paid certificate). It is safe to run — click **More info**, then **Run anyway**.
+1. Download the latest installer from [Releases](https://github.com/nharris28/orion-monitor/releases).
+2. Run `OrionMonitorSetup-x.y.z.exe`. No admin rights are needed to install.
+3. The app asks for elevation **at launch** — that's when it reads hardware sensors. The installer also checks for the [PawnIO](https://pawnio.eu/) sensor driver (needed for CPU/memory temperatures) and offers to install it if missing.
+4. Update in-app any time: Settings → Application → Check for updates.
+
+**Requirements:** Windows 10 or later (x64). The runtime is bundled — nothing else to install.
+
+> **SmartScreen:** Orion Monitor is not code-signed (signing certificates cost money), so Windows may show "Windows protected your PC". That's expected — click **More info → Run anyway**.
 
 ## Privacy
 
-Orion Monitor reads local hardware sensors and does not collect, store remotely, or transmit any usage data. Your settings are stored locally at `%LocalAppData%\Orion Monitor\settings.json`. The only outbound network activity is, when a Network card is displayed, a short connectivity probe (a TCP connect attempt to 1.1.1.1:53) used solely to decide whether the card's glow shows "internet reachable"; no identifiers are sent and nothing is recorded. The optional update checker contacts the GitHub Releases API only when you click Check for updates.
+Orion Monitor reads local hardware sensors and does not collect, store remotely, or transmit any usage data. Your settings are stored locally at `%LocalAppData%\Orion Monitor\settings.json`. The only outbound network activity is:
+
+- a short connectivity probe (a TCP connect attempt to 1.1.1.1:53) when a Network card is displayed, used solely to decide whether the card's glow shows "internet reachable" — no identifiers are sent and nothing is recorded;
+- the GitHub Releases API, contacted **only** when you click Check for updates.
 
 ## Build from source
 
 ```powershell
-dotnet publish HwMonitor.csproj -c Release -r win-x64 --self-contained true -o "D:\Orion Monitor"
+dotnet publish HwMonitor.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
-An Inno Setup script (`OrionMonitor.iss`) produces the installer.
+An Inno Setup script (`OrionMonitor.iss`) produces the installer:
+
+```powershell
+iscc /DMyAppSource=publish /DMyAppVersion=1.7.8 OrionMonitor.iss
+```
+
+See `RELEASING.md` for the full release checklist. GitHub Actions builds every push as an early-warning compile check (`.github/workflows/build.yml`).
 
 ## Credits
 
-Built on [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) (open source).
+Built on the open-source [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) library.

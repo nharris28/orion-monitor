@@ -9,7 +9,7 @@ namespace HwMonitor;
 /// while it is on, every card shows a brighter border and the cursor becomes a move
 /// cursor. Dragging a card onto another slot snaps it into that slot and swaps the
 /// card that was there into the dragged card's original slot. The arrangement is
-/// validated and persisted (Settings.SetCardOrder) and restored on the next launch.
+/// validated and persisted (SaveCards) and restored on the next launch.
 ///
 /// Dragging is driven by an application-wide message filter (IMessageFilter) rather
 /// than per-control mouse events. WinForms mouse events don't bubble from child
@@ -217,7 +217,7 @@ public sealed partial class MainForm
             // drawing each panel in its original slot, so the swap was invisible on screen.
             (_cards[source], _cards[target]) = (_cards[target], _cards[source]);
             (_cardOrder[source], _cardOrder[target]) = (_cardOrder[target], _cardOrder[source]);
-            Settings.SetCardOrder(_cardOrder); // validated; skips the disk write when unchanged
+            SaveCards();
         }
         LayoutMonitorPanel(); // snap every card (including the dragged one) into its slot
     }

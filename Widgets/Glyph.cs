@@ -12,30 +12,22 @@ internal enum GlyphKind { Cpu, Gpu, Ram, Drive, Bolt }
 /// space and scaled to the control's actual (DPI-scaled) size, so glyphs never
 /// clip on high-DPI or multi-monitor setups.
 /// </summary>
-internal sealed class Glyph : Control
+internal sealed class Glyph : PressableControl
 {
     private const float Design = 26f; // line drawings are authored in this 26x26 design space
 
     public GlyphKind Kind { get; set; }
 
-    private bool _hover;
-    private bool _interactiveWired;
+    private Action? _press;
 
-    /// <summary>When true the glyph acts as a button: hand cursor, hover highlight (the
-    /// same Theme.Hover language the chevron and gear buttons use), and Click fires. Only
-    /// the Power card's bolt uses this today — clicking it toggles the legend strip.</summary>
-    public bool Interactive
+    /// <summary>Turns the glyph into a button with the app's standard hover, keyboard and
+    /// focus behaviour. Used where a card's icon switches its view (Power, CPU cores).</summary>
+    public void MakeButton(string name, Action onPress)
     {
-        set
-        {
-            Cursor = value ? Cursors.Hand : Cursors.Default;
-            if (value && !_interactiveWired)
-            {
-                _interactiveWired = true;
-                MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-                MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-            }
-        }
+        _press = onPress;
+        AccessibleName = name;
+        AccessibleRole = AccessibleRole.PushButton;
+        SetPressable(true);
     }
 
     /// <summary>Unsized (100% DPI) glyph box. The RAM DIMM, the SSD, and the GPU are wide,
@@ -50,22 +42,23 @@ internal sealed class Glyph : Control
         _               => (UiLayout.GlyphSize, UiLayout.GlyphSize), // Cpu and Bolt share the square box
     };
 
-    public Glyph()
+    public Glyph() : base("", new Size(UiLayout.GlyphSize, UiLayout.GlyphSize), () => { })
     {
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-        SizeChanged += (s, e) => Invalidate(); // a DPI rescale changes the box; repaint in the new size
+        AccessibleRole = AccessibleRole.Graphic;
+        SetPressable(false); // a picture unless MakeButton says otherwise
+        ResetCursor();       // follow the card's cursor (it changes while cards are being moved)
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        _press?.Invoke();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Card);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (_hover)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), Math.Min(Width, Height) / 2f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
+        PaintChip(g, Theme.Card, Math.Min(Width, Height) / 2f);
 
         // The RAM DIMM, the SSD, and the GPU are all rendered from their embedded image in
         // physical pixels (rather than the uniform design-space scale the CPU uses). This lets
@@ -89,7 +82,7 @@ internal sealed class Glyph : Control
 
         float s = Width > 0 ? Width / Design : 1f;
         g.ScaleTransform(s, s);
-        var pen = Gfx.CapPen(_hover ? Theme.Hi : Theme.GlyphInk, 1.3f);
+        var pen = Gfx.CapPen(Hovered ? Theme.Hi : Theme.GlyphInk, 1.3f);
         if (Kind == GlyphKind.Cpu)
             DrawCpu(g, pen);
         else if (Kind == GlyphKind.Bolt)

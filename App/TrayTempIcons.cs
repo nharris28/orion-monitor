@@ -50,8 +50,7 @@ internal sealed class TempTrayIcon : IDisposable
         _kind = kind;
         _label = label;
         _modeIndex = kind == GlyphKind.Cpu ? 0 : 1;
-        _showGlyph = Settings.GetTrayMode(_modeIndex) != 1;
-        _showTemp = Settings.GetTrayMode(_modeIndex) >= 1;
+        ReadMode();
 
         // One shared menu drives both icons: toggling a check updates both at once.
         var menu = new ContextMenuStrip { BackColor = Theme.Card, ForeColor = Theme.Hi };
@@ -61,6 +60,7 @@ internal sealed class TempTrayIcon : IDisposable
         var tempItem = new ToolStripMenuItem("Temp") { Checked = _showTemp };
         glyphItem.Click += (s, e) => ToggleGlyph();
         tempItem.Click += (s, e) => ToggleTemp();
+        menu.Opening += (s, e) => { glyphItem.Checked = _showGlyph; tempItem.Checked = _showTemp; };
         menu.Items.Add(glyphItem);
         menu.Items.Add(tempItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -100,6 +100,20 @@ internal sealed class TempTrayIcon : IDisposable
     private void ApplyMode()
     {
         Settings.SetTrayMode(_modeIndex, _showGlyph && _showTemp ? 2 : _showTemp ? 1 : 0);
+        ReloadMode();
+    }
+
+    private void ReadMode()
+    {
+        int mode = Settings.GetTrayMode(_modeIndex);
+        _showGlyph = mode != 1;
+        _showTemp = mode >= 1;
+    }
+
+    /// <summary>Applies the saved display mode (after the menu or Restore Defaults changes it).</summary>
+    internal void ReloadMode()
+    {
+        ReadMode();
         ApplyVisibility();
         _lastText = "\0"; // force Update() to re-render the now-visible icon(s)
         Update(_lastCelsius);
@@ -147,7 +161,7 @@ internal sealed class TempTrayIcon : IDisposable
 
         // Same heat ramp as the temperature bars/rings: cool when idle → red as it
         // approaches the component's limit. Muted grey when there is no reading.
-        Color ink = celsius > 0 ? LoadBar.HeatColor((float)Math.Clamp(celsius / 100.0, 0, 1)) : Theme.Lo;
+        Color ink = celsius > 0 ? LoadBar.HeatColor(Percent.ToFraction(celsius)) : Theme.Lo;
 
         if (_showGlyph && !_removed) SetIcon(ref _glyphHandle, _niGlyph, RenderGlyph(ink));
         if (_showTemp && !_removed) SetIcon(ref _tempHandle, _niTemp, RenderTemp(ink, text));

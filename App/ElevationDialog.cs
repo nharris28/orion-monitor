@@ -90,17 +90,9 @@ public sealed class ElevationDialog : Form
         return b;
     }
 
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try
-        {
-            int useDark = 1;
-            DwmSetWindowAttribute(Handle, 20, ref useDark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
-        }
-        catch { }
+        DarkTitleBar.Apply(this);
     }
 }

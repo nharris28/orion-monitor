@@ -51,12 +51,12 @@ internal sealed class RamSlots : Control
     private static readonly Regex ControllerDimm =
         new(@"^Controller(\d+)-DIMM(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex ChannelDimm =
-        new(@"^Channel([A-H])[\s_\-]*DIMM[\s_\-]*(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        new(@"^Channel[\s_\-]*([A-H])[\s_\-]*DIMM[\s_\-]*(\d+)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>Maps a firmware Device Locator to a short channel label
     /// ("A1", "B2", …). Returns null when the string doesn't have a known
     /// shape, so the caller can fall back to the verbatim locator.</summary>
-    private static string? ChannelLabel(string? locator)
+    internal static string? ChannelLabel(string? locator)
     {
         if (string.IsNullOrWhiteSpace(locator)) return null;
         var m = ControllerDimm.Match(locator);
@@ -118,12 +118,12 @@ internal sealed class RamSlots : Control
     }
 
     /// <summary>Eases the filled blocks toward full height. Returns true while
-    /// still animating (same easing constant as LoadBar/UsageRing).</summary>
-    internal bool Animate()
+    /// still animating (same ease as LoadBar/UsageRing).</summary>
+    internal bool Animate(float dt)
     {
         double diff = 1.0 - _anim;
         if (diff < 0.004) { _anim = 1.0; return false; }
-        _anim += diff * 0.18;
+        _anim = Motion.Ease(_anim, 1.0, dt);
         Invalidate();
         return true;
     }
@@ -134,8 +134,10 @@ internal sealed class RamSlots : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (_model.Length == 0 || Width <= 0 || Height <= 0) return;
 
-        Font font = Font;
         int n = _model.Length;
+        // Two text rows (size above, slot name below) around a socket that can get very thin:
+        // shrink the text on a short card so the slot names are never pushed out of view.
+        Font font = UiLayout.FitSubStack(Font, Height, lines: 2).font;
         // Cell geometry: N equal cells across the width; each cell is three
         // stacked zones — capacity text (filled only), the socket block, and
         // the channel name. The block group is vertically centred in the

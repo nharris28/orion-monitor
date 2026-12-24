@@ -38,15 +38,25 @@ internal sealed class UsageRing : Control
     public float Value
     {
         get => _target;
-        set { _target = Math.Clamp(value, 0f, 1f); }
+        set => SetReading(value);
     }
 
+    /// <summary>Shows a reading, or "–" over an empty ring when there isn't one. A missing
+    /// reading must never look like a real 0%.</summary>
+    public void SetReading(float? fraction)
+    {
+        bool unknown = fraction is null;
+        if (unknown != _unknown) { _unknown = unknown; Invalidate(); }
+        _target = Math.Clamp(fraction ?? 0f, 0f, 1f);
+    }
+    private bool _unknown = true; // nothing has been read yet
+
     /// <summary>Nudges the animated display toward the target. Returns true if still animating.</summary>
-    public bool Animate()
+    public bool Animate(float dt)
     {
         float diff = _target - _display;
         if (Math.Abs(diff) < 0.002f) { _display = _target; return false; }
-        _display += diff * 0.18f;
+        _display = (float)Motion.Ease(_display, _target, dt);
         Invalidate();
         return true;
     }
@@ -90,7 +100,7 @@ internal sealed class UsageRing : Control
         }
 
         // Percentage text centered in the gap (6 o'clock position, below the arc)
-        string text = $"{(int)Math.Round(_display * 100f)}%";
+        string text = _unknown ? "–" : $"{(int)Math.Round(_display * 100f)}%";
         float fontSize = Math.Max(9f, gaugeSize * 0.19f);
         var font = BoldTextFont(fontSize);
         var brush = Gfx.Brush(Theme.Hi);

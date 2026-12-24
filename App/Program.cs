@@ -10,13 +10,15 @@ internal static class Program
         ApplicationConfiguration.Initialize();
 
         // Single pass over the arguments; each flag may carry one optional value.
-        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false, smartProbe = false, renderAddMenu = false, qaMove = false;
+        bool dump = false, dumpMem = false, render = false, renderPopup = false, renderDialog = false, renderShot = false, renderShotOpts = false, shotLoc = false, shotOptsLoc = false, listMonitors = false, smartProbe = false, renderAddMenu = false, qaMove = false, selfTest = false;
         string? dumpMemPath = null, renderPath = null, renderPopupPath = null, renderDialogPath = null, renderShotPath = null, renderShotOptsPath = null, shotLocPath = null, shotOptsLocPath = null, renderAddMenuPath = null;
         int renderShotW = 0, renderShotH = 0, shotLocX = 0, shotLocY = 0, shotOptsLocX = 0, shotOptsLocY = 0;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i].Equals("--list-monitors", StringComparison.OrdinalIgnoreCase))
                 listMonitors = true;
+            else if (args[i].Equals("--selftest", StringComparison.OrdinalIgnoreCase))
+                selfTest = true;
             else if (args[i].Equals("--smartprobe", StringComparison.OrdinalIgnoreCase))
                 smartProbe = true;
             else if (args[i].Equals("--dump", StringComparison.OrdinalIgnoreCase))
@@ -170,6 +172,14 @@ internal static class Program
         if (listMonitors)
         {
             ListMonitors();
+            return;
+        }
+
+        // Pure-logic regression harness (no hardware, no window, no elevation).
+        // CI runs this on every push -- see .github/workflows/build.yml.
+        if (selfTest)
+        {
+            Environment.Exit(SelfTest.Run());
             return;
         }
 
@@ -355,7 +365,26 @@ internal static class Program
             Application.DoEvents();
             System.Threading.Thread.Sleep(600);
             Application.DoEvents();
-            var r = new System.Drawing.Rectangle(form.Left, form.Top, form.Width, form.Height);
+            // When capturing the settings window (options: true), bring THAT window to
+            // the front and capture its own rect — the main form's TopMost would otherwise
+            // hide the settings window behind it, producing a duplicate of the main shot.
+            Form capture = form;
+            if (options)
+            {
+                foreach (Form f in Application.OpenForms)
+                    if (f is SettingsWindow sw) { capture = sw; break; }
+            }
+            capture.TopMost = true;
+            capture.Activate();
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(400);
+            Application.DoEvents();
+            // Drop focus from any text input so screenshots don't show the blue
+            // selection highlight in custom-duration fields, and hide the main form so
+            // it can't bleed into the capture rect's edges.
+            try { capture.ActiveControl = null; ClearTextSelection(capture); } catch { }
+            if (options) { form.Hide(); Application.DoEvents(); System.Threading.Thread.Sleep(200); Application.DoEvents(); }
+            var r = new System.Drawing.Rectangle(capture.Left, capture.Top, capture.Width, capture.Height);
             using var bmp = new System.Drawing.Bitmap(r.Width, r.Height);
             using var g = System.Drawing.Graphics.FromImage(bmp);
             g.CopyFromScreen(r.Location, System.Drawing.Point.Empty, r.Size);
@@ -365,6 +394,21 @@ internal static class Program
         };
         timer.Start();
         Application.Run(form);
+    }
+
+    /// <summary>QA harness only: clears the blue selection highlight inside every
+    /// TextBox in a window's control tree so screenshots look clean.</summary>
+    private static void ClearTextSelection(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is System.Windows.Forms.TextBox tb)
+            {
+                tb.SelectionLength = 0;
+                tb.SelectionStart = 0;
+            }
+            if (c.HasChildren) ClearTextSelection(c);
+        }
     }
 
     /// <summary>Creates the parent directory of a QA output path if missing,

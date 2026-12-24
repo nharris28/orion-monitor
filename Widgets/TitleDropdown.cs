@@ -27,11 +27,13 @@ internal sealed class TitleDropdown : Control
     public TitleDropdown()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+        AccessibleRole = AccessibleRole.ComboBox;
+        AccessibleName = "Choose device";
         BackColor = Theme.Card;
         ForeColor = Theme.Lo;          // the same faded grey as a card title
         Font = new Font("Segoe UI", 8f);
-        TabStop = false;
+        TabStop = true;
         Cursor = Cursors.Hand;
         Height = 20;
     }
@@ -80,6 +82,8 @@ internal sealed class TitleDropdown : Control
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        FocusCues.NoteMouse();
+        Focus();
         base.OnMouseDown(e);
         // Clicking the title while the menu is open closes it (the guard prevents an instant reopen).
         if (_popup != null) { _reopenGuardUntil = Environment.TickCount + 350; ClosePopup(); }
@@ -95,8 +99,30 @@ internal sealed class TitleDropdown : Control
         OpenPopup();
     }
 
-    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); ForeColor = Theme.Md; Invalidate(); }
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); ForeColor = Theme.Lo; Invalidate(); }
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); UpdateInk(true); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); UpdateInk(false); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); UpdateInk(false); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); UpdateInk(false); }
+
+    private void UpdateInk(bool hovered)
+    {
+        ForeColor = Focused && FocusCues.Visible ? Theme.Accent : hovered ? Theme.Md : Theme.Lo;
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData)
+    {
+        FocusCues.NoteKey(keyData);
+        return keyData is Keys.Enter or Keys.Down || base.IsInputKey(keyData);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode is not (Keys.Enter or Keys.Space or Keys.Down)) return;
+        e.Handled = e.SuppressKeyPress = true;
+        if (_popup == null) OpenPopup();
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -152,7 +178,7 @@ internal sealed class TitleDropdown : Control
         list.ItemHeight = rowH;
         foreach (var it in _items) list.Items.Add(it);
         list.DrawItem += PopupDrawItem;
-        list.MouseClick += (s, ev) =>
+        void Commit()
         {
             int idx = list.SelectedIndex;
             if (idx < 0) return;
@@ -163,6 +189,12 @@ internal sealed class TitleDropdown : Control
                 Invalidate();
                 Picked?.Invoke(idx);
             }));
+        }
+        list.MouseClick += (s, ev) => Commit();
+        list.KeyDown += (s, ev) =>
+        {
+            if (ev.KeyCode == Keys.Enter) Commit();
+            else if (ev.KeyCode == Keys.Escape) ClosePopup();
         };
 
         inner.Controls.Add(list);
@@ -190,7 +222,6 @@ internal sealed class TitleDropdown : Control
         list.TopIndex = Math.Max(0, init - 1);
 
         form.Deactivate += (s, e) => { _reopenGuardUntil = Environment.TickCount + 350; ClosePopup(); };
-        form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) ClosePopup(); };
 
         _popup = form;
         _popupList = list;

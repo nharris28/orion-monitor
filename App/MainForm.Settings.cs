@@ -59,6 +59,107 @@ public sealed partial class MainForm
         _settingsWindow?.SyncAlwaysOnTop(next);
     }
 
+    internal void ToggleEgpuButton()
+    {
+        bool next = !Settings.GetShowEgpuButton();
+        Settings.SetShowEgpuButton(next);
+        // Re-render every GPU card's title row so the eGPU toggle appears/disappears live.
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTitleRow();
+        _settingsWindow?.SyncEgpuButton(next);
+    }
+
+    /// <summary>
+    /// "Copy system info" (support button): builds a plain-text block for bug reports —
+    /// app version, OS, CPU/board/GPU, RAM usage + populated slots, PawnIO driver presence,
+    /// and the tail of the error log. The gather is deliberately one-shot on the UI thread:
+    /// it runs only on an explicit click, reads mostly cached values (LHM Name strings, one
+    /// registry key, a small file tail), and staying inline avoids marshalling a second copy
+    /// of live state across threads. Revisit only if a hardware query here ever feels slow.
+    /// </summary>
+    internal void CopySystemInfo()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Orion Monitor v{UpdateChecker.CurrentVersion()} \u2014 system info");
+        sb.AppendLine($"Generated: {DateTime.Now:yyyy-MM-dd HH:mm}");
+        sb.AppendLine($"OS: {System.Runtime.InteropServices.RuntimeInformation.OSDescription} ({System.Runtime.InteropServices.RuntimeInformation.OSArchitecture})");
+
+        string cpu = "?", board = "?";
+        var gpus = new System.Collections.Generic.List<string>();
+        try
+        {
+            var computer = _computer;
+            if (computer != null)
+                foreach (var hw in computer.Hardware)
+                {
+                    var n = hw.Name?.Trim();
+                    if (string.IsNullOrEmpty(n)) continue;
+                    if (hw.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Cpu) cpu = n;
+                    else if (hw.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Motherboard) board = n;
+                    else if (hw.HardwareType is LibreHardwareMonitor.Hardware.HardwareType.GpuNvidia
+                                        or LibreHardwareMonitor.Hardware.HardwareType.GpuAmd
+                                        or LibreHardwareMonitor.Hardware.HardwareType.GpuIntel) gpus.Add(n);
+                }
+        }
+        catch { /* best-effort: the support copy must never fail the clipboard action */ }
+
+        // CPU fallback for the first moments after launch, before LHM has a handle:
+        // the registry string is populated on every Windows install.
+        if (cpu == "?")
+        {
+            try
+            {
+                using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+                var name = k?.GetValue("ProcessorNameString") as string;
+                if (!string.IsNullOrWhiteSpace(name)) cpu = name.Trim();
+            }
+            catch { }
+        }
+        sb.AppendLine($"CPU: {cpu}");
+        sb.AppendLine($"Board: {board}");
+        sb.AppendLine($"GPU: {(gpus.Count > 0 ? string.Join(" | ", System.Linq.Enumerable.Distinct(gpus)) : "?")}");
+
+        if (_hasSnap)
+        {
+            sb.AppendLine($"RAM: {_lastSnap.RamUsedGb:F1} / {_lastSnap.RamTotalGb:F1} GB in use");
+            var dimms = _lastSnap.RamDimms;
+            if (dimms is { Length: > 0 })
+                sb.AppendLine($"Slots: {string.Join(", ", System.Linq.Enumerable.Select(dimms,
+                    d => d.SizeMB == 0 ? $"{d.Name}: vacant" : $"{d.Name}: {d.SizeMB / 1024.0:0.#} GB"))}");
+        }
+        sb.AppendLine($"PawnIO driver: {(PawnIoCheck.IsPresent() ? "present" : "not installed")}");
+
+        // Tail of the error log only — last 10 lines; the file is capped at 256 KB.
+        try
+        {
+            string log = Path.Combine(Path.GetTempPath(), "orion_err.txt");
+            if (File.Exists(log))
+            {
+                var lines = new System.Collections.Generic.List<string>();
+                foreach (var line in File.ReadLines(log))
+                {
+                    lines.Add(line);
+                    if (lines.Count > 10) lines.RemoveAt(0);
+                }
+                if (lines.Count > 0) sb.AppendLine("Recent errors:\n" + string.Join("\n", lines));
+            }
+        }
+        catch { }
+
+        // The clipboard can be held by another app for a moment; retry briefly before giving up.
+        for (int i = 0; i < 5; i++)
+        {
+            try
+            {
+                Clipboard.SetText(sb.ToString());
+                _settingsWindow?.SetSupportHint("System info copied \u2014 paste it into your bug report.");
+                return;
+            }
+            catch when (i < 4) { System.Threading.Thread.Sleep(60); }
+            catch { }
+        }
+        _settingsWindow?.SetSupportHint("Couldn't reach the clipboard \u2014 try again in a moment.");
+    }
+
     /// <summary>Opens (or re-raises) the Settings window and syncs its controls to current state.</summary>
     private void OpenSettings()
     {
@@ -86,6 +187,7 @@ public sealed partial class MainForm
         w.SyncStartup(StartupEntry.IsEnabled());
         w.SyncTray(Settings.GetStartMinimized());
         w.SyncAlwaysOnTop(Settings.GetAlwaysOnTop());
+        w.SyncEgpuButton(Settings.GetShowEgpuButton());
     }
 
     /// <summary>
@@ -109,15 +211,16 @@ public sealed partial class MainForm
             if (result.Available && result.ZipUrl != null)
             {
                 var answer = MessageBox.Show(
-                    result.Message + "\n\n" +
-                    "Download and install it now?\n" +
+                    result.Message +
+                    (string.IsNullOrWhiteSpace(result.Notes) ? "" : "\n\nWhat's new:\n" + result.Notes) +
+                    "\n\nDownload and install it now?\n" +
                     "Orion Monitor will close itself while the installer runs, " +
                     "then reopen from the updated copy.",
                     "Update available",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question);
 
                 if (answer == DialogResult.Yes)
-                    await InstallUpdateAsync(result.ZipUrl);
+                    await InstallUpdateAsync(result.ZipUrl, result.Sha256Url);
             }
         }
         finally
@@ -131,11 +234,12 @@ public sealed partial class MainForm
     private System.Threading.CancellationTokenSource? _updateCts;
 
     /// <summary>
-    /// Downloads the release .zip, extracts the setup exe, and launches it. Progress is
-    /// shown on the hint line. Settings are written to disk immediately on every change,
-    /// so the installer force-closing this process mid-flow loses nothing.
+    /// Downloads the release .zip, verifies it against the release's SHA256 asset when one
+    /// is published, then extracts the setup exe and launches it. Progress is shown on the
+    /// hint line. Settings are written to disk immediately on every change, so the installer
+    /// force-closing this process mid-flow loses nothing.
     /// </summary>
-    private async Task InstallUpdateAsync(string zipUrl)
+    private async Task InstallUpdateAsync(string zipUrl, string? sha256Url)
     {
         _settingsWindow?.SetUpdateBusy(false); // re-enable in case the window closes mid-flow
         try
@@ -147,6 +251,22 @@ public sealed partial class MainForm
                 zipUrl,
                 new Progress<int>(p => _settingsWindow?.SetUpdateHint($"Downloading update\u2026 {p}%")),
                 _updateCts.Token);
+
+            // Integrity gate: when the release publishes a <zip>.sha256 asset, the download
+            // must match it byte-for-byte before anything is extracted or executed. A
+            // missing/unreadable digest is treated as failure, never as a pass.
+            if (!string.IsNullOrEmpty(sha256Url))
+            {
+                _settingsWindow?.SetUpdateHint("Verifying download\u2026");
+                bool verified;
+                try { verified = await UpdateChecker.VerifyDownloadAsync(sha256Url, zip, _updateCts.Token); }
+                catch (Exception ex) { ErrLog("update", ex); verified = false; }
+                if (!verified)
+                {
+                    _settingsWindow?.SetUpdateHint("Update blocked: the download did not pass its SHA256 integrity check, so nothing was installed. You can retry, or download manually from the GitHub Releases page.");
+                    return; // finally disposes the CTS; nothing extracted, nothing launched
+                }
+            }
 
             _settingsWindow?.SetUpdateHint("Extracting installer\u2026");
             await Task.Yield(); // let the hint repaint before the synchronous extract
@@ -210,41 +330,36 @@ public sealed partial class MainForm
     internal void RestoreDefaults()
     {
         var res = MessageBox.Show(this,
-            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, both graph windows, and launch options to their defaults. This can't be undone.",
+            "Restore default settings?\n\nThis resets your custom card names, card arrangement (including any cards you removed), temperature unit, both graph lengths, and window and launch options to their defaults. This can't be undone.",
             "Restore Defaults", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (res != DialogResult.Yes) return;
 
         Settings.ResetToDefaults();
         _cardOrder = Settings.GetCardOrder();
+        _tempUnit = TempUnit.C; // before the cards are rebuilt, so they measure in the right unit
         SyncCardsToOrder();    // recreate any cards the user removed
         ResizeForCardCount();  // window height follows the restored row count
         LayoutMonitorPanel(); // snap the cards back into their default slots
         ApplyMoveModeVisuals(); // lock visuals back to the default state
 
-        // Reflect the defaults in the in-memory UI state so the app matches immediately.
-        _tempUnit = TempUnit.C;
-        UpdateUnitSelection();
-        SetIoWindow(300);
-        SetNetWindow(300);
+        // Bring the running app in line with the defaults. Rebuilt cards read their own
+        // settings, so only state that lives outside the cards is applied here.
+        SetHeaderCollapsed(Settings.GetHeaderCollapsed());
+        TopMost = Settings.GetAlwaysOnTop();
+        _cpuTray?.ReloadMode();
+        _gpuTray?.ReloadMode();
         if (_recordLog)
         {
             _recordLog = false;
             WriteMarker("Record Log disabled");
         }
-        if (_dragLogEnabled)
-        {
-            _dragLogEnabled = false;
-        }
-        // Launch options: ResetToDefaults removes the registry Run entry and clears the
-        // start-minimized flag, so the window's toggles simply reflect "off".
-        _settingsWindow?.SyncRecordLog(false);
-        _settingsWindow?.SyncDragLog(false);
-        _settingsWindow?.SyncStartup(false);
-        _settingsWindow?.SyncTray(false);
+        _dragLogEnabled = false;
+        SyncSettingsWindow();
 
         // Snap card titles back to their hardware names and refresh the GPU/storage dropdowns.
-        SetFooter();
+        if (_computer != null) SetFooter();
         foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTemps();
+        foreach (var g in FindCardPanels<GpuSelector>("gpu")) g.RefreshTitleRow();
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
 
         // Re-render the latest snapshot so bars, rings, and temps stay in sync with the unit reset.
@@ -257,6 +372,7 @@ public sealed partial class MainForm
         _tempUnit = u;
         Settings.SetTempUnit(u.ToString()); // persist the user's choice across launches
         UpdateUnitSelection();
+        foreach (CardEntry e in _cards) e.Relayout?.Invoke(); // the reserved reading width depends on the unit
         if (_hasSnap) Apply(_lastSnap);
         foreach (var d in FindCardPanels<DriveSelector>("storage")) d.RefreshTemps();
     }

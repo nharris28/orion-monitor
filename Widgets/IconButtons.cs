@@ -37,51 +37,21 @@ internal sealed class CardEntry
 /// space, so every point of the icon raises <see cref="Control.Click"/>.
 /// Always visible; drawn dimmer with no hover feedback while move mode is locked.
 /// </summary>
-internal sealed class PlusButton : Panel
+internal sealed class PlusButton : PressableControl
 {
-    private readonly Action _onClick;
-    private bool _hover;
-    private bool _active; // false = greyed out (move mode locked). Starts inactive: the app boots locked.
-
-    public PlusButton(Action onClick)
-    {
-        _onClick = onClick;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Bg;
-        Cursor = Cursors.Default;
-        Size = new Size(28, 28);
-
-        Click += (s, e) => _onClick(); // ShowAddCardMenu itself refuses clicks while locked
-        MouseEnter += (s, e) => { if (_active) { _hover = true; Invalidate(); } };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-    }
+    public PlusButton(Action onClick) : base("Add a card", new Size(UiLayout.IconBtn, UiLayout.IconBtn), onClick) { SetPressable(false); }
 
     /// <summary>Sets the enabled look: active shows a hand cursor and hover highlight;
     /// inactive is drawn dimmer with no hover feedback. The button is always visible.</summary>
-    public void SetActive(bool active)
-    {
-        if (_active == active) return;
-        _active = active;
-        _hover = false;
-        Cursor = active ? Cursors.Hand : Cursors.Default;
-        Invalidate();
-    }
+    public void SetActive(bool active) => SetPressable(active);
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PaintChip(g, Theme.Bg);
 
         float s = Math.Min(Width, Height) / 16f;
-        Color ink = !_active ? Theme.Lo : (_hover ? Theme.Hi : Theme.Md);
-
-        if (_hover && _active)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
+        Color ink = !Pressable ? Theme.Disabled : (Hovered ? Theme.Hi : Theme.Md);
 
         var pen = Gfx.RoundPen(ink, 1.4f * s);
 
@@ -96,24 +66,11 @@ internal sealed class PlusButton : Panel
 /// while move mode is on. Its background matches the card surface so it blends
 /// in, and the parent card's rounded Region clips it cleanly at the corner.
 /// </summary>
-internal sealed class CloseCircleButton : Panel
+internal sealed class CloseCircleButton : PressableControl
 {
-    private readonly Action _onClick;
-    private bool _hover;
+    private const int DesignPx = 26; // fixed physical size, see ScaleControl
 
-    public CloseCircleButton(Action onClick)
-    {
-        _onClick = onClick;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Card;
-        Cursor = Cursors.Hand;
-        Size = new Size(26, 26);
-
-        Click += (s, e) => _onClick();
-        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-    }
+    public CloseCircleButton(Action onClick) : base("Remove this card", new Size(DesignPx, DesignPx), onClick) { BackColor = Theme.Card; }
 
     /// <summary>Pin the control at its design size (26x26 physical px). WinForms
     /// DPI auto-scaling would otherwise apply different factors depending on when
@@ -123,23 +80,16 @@ internal sealed class CloseCircleButton : Panel
     protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
     {
         // Intentionally no-op: keep the deterministic design size.
-        Size = new Size(26, 26);
+        Size = new Size(DesignPx, DesignPx);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.FillRectangle(Gfx.Brush(Theme.Card), ClientRectangle);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PaintChip(g, Theme.Card);
 
         float s = Math.Min(Width, Height) / 16f;
-        Color ink = _hover ? Theme.Hi : Theme.Md;
-
-        if (_hover)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
+        Color ink = Hovered ? Theme.Hi : Theme.Md;
 
         var pen = Gfx.RoundPen(ink, 1.4f * s);
 
@@ -158,25 +108,11 @@ internal sealed class CloseCircleButton : Panel
 /// collapsed, so it always points toward what a click will do next. Styled to
 /// match PlusButton/CloseCircleButton.
 /// </summary>
-internal sealed class ChevronCircleButton : Panel
+internal sealed class ChevronCircleButton : PressableControl
 {
-    private readonly Action _onClick;
-    private bool _hover;
     private bool _collapsed;
 
-    public ChevronCircleButton(Action onClick)
-    {
-        _onClick = onClick;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Bg;
-        Cursor = Cursors.Hand;
-        Size = new Size(22, 22);
-
-        Click += (s, e) => _onClick();
-        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-    }
+    public ChevronCircleButton(Action onClick) : base("Show or hide the header", new Size(22, 22), onClick) { }
 
     /// <summary>Flips the chevron: true = header collapsed (chevron faces down),
     /// false = header expanded (chevron faces up). Repaints on change.</summary>
@@ -190,19 +126,12 @@ internal sealed class ChevronCircleButton : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PaintChip(g, Theme.Bg, Math.Min(Width, Height) / 2f);
 
         float s = Math.Min(Width, Height) / 16f;
         // Inactive ink matches the locked padlock / greyed "+" button (Theme.Lo);
         // hover brightens it, same as the other footer buttons.
-        Color ink = _hover ? Theme.Hi : Theme.Lo;
-
-        if (_hover)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), Math.Min(Width, Height) / 2f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
+        Color ink = Hovered ? Theme.Hi : Theme.Lo;
 
         var pen = Gfx.RoundPen(ink, 1.4f * s);
 
@@ -230,52 +159,24 @@ internal sealed class ChevronCircleButton : Panel
 /// Settings window when clicked. Styled to match the other header icon buttons:
 /// self-painted, hover highlight, hand cursor.
 /// </summary>
-internal sealed class GearButton : Panel
+internal sealed class GearButton : PressableControl
 {
-    private readonly Action _onClick;
-    private bool _hover;
+    private const float GearShare = 0.68f; // drawn size relative to the button
 
-    public GearButton(Action onClick)
-    {
-        _onClick = onClick;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Bg;
-        Cursor = Cursors.Hand;
-        Size = new Size(28, 28);
 
-        Click += (s, e) => _onClick();
-        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-    }
+    public GearButton(Action onClick) : base("Settings", new Size(UiLayout.IconBtn, UiLayout.IconBtn), onClick) { }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PaintChip(g, Theme.Bg);
 
-        Color ink = _hover ? Theme.Hi : Theme.Md;
+        Color ink = Hovered ? Theme.Hi : Theme.Md;
 
-        if (_hover)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
-
-        // The gear is the user-provided artwork (gear_icon.png), shipped through the
-        // same embedded-mask pipeline as the WiFi/Ethernet glyphs: white-RGB shape in
-        // the alpha channel, tinted to the theme ink at paint time (cached per colour).
-        var glyph = NetGlyphs.GetTinted(NetGlyphs.GetMask("gear_icon.png"), ink);
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.CompositingQuality = CompositingQuality.HighQuality;
-
-        // Drawn at ~2/3 of the button so its visual weight matches the padlock/plus
-        // glyphs beside it (whose strokes span roughly half the design space).
-        float side = Math.Min(Width, Height) * 0.68f;
-        float gx = (Width - side) / 2f, gy = (Height - side) / 2f;
-        g.DrawImage(glyph, new RectangleF(gx, gy, side, side));
+        // The gear is the user-provided artwork (gear_icon.png), drawn through the same
+        // pipeline as the WiFi/Ethernet glyphs at about 2/3 of the button, so its visual
+        // weight matches the padlock/plus glyphs beside it.
+        NetGlyphs.DrawArt(g, ClientRectangle, "gear_icon.png", ink, Math.Min(Width, Height) * GearShare);
     }
 }
 
@@ -287,27 +188,13 @@ internal sealed class GearButton : Panel
 /// padlock — and reverts to idle ink otherwise. Styled to match GearButton/PlusButton:
 /// self-painted in the shared 16x16 design space, hand cursor, hover highlight.
 /// </summary>
-internal sealed class HelpButton : Panel
+internal sealed class HelpButton : PressableControl
 {
-    private readonly Action _onClick;
-    private bool _hover;
     private bool _active; // true = help mode on: the "?" stays lit
     private Font? _qFont;      // the type-set "?", cached by em size (see OnPaint)
     private float _qFontPx;
 
-    public HelpButton(Action onClick)
-    {
-        _onClick = onClick;
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
-               | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-        BackColor = Theme.Bg;
-        Cursor = Cursors.Hand;
-        Size = new Size(28, 28);
-
-        Click += (s, e) => _onClick();
-        MouseEnter += (s, e) => { _hover = true; Invalidate(); };
-        MouseLeave += (s, e) => { _hover = false; Invalidate(); };
-    }
+    public HelpButton(Action onClick) : base("Help mode", new Size(UiLayout.IconBtn, UiLayout.IconBtn), onClick) { }
 
     /// <summary>Persistent lit state: while help mode is on, the "?" stays brightened
     /// even without hover (same lit/idle language as the padlock).</summary>
@@ -321,19 +208,12 @@ internal sealed class HelpButton : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.FillRectangle(Gfx.Brush(Theme.Bg), ClientRectangle);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
+        PaintChip(g, Theme.Bg);
 
         // Ink follows the padlock's state language exactly: idle (help mode off) uses the
         // darker Theme.Lo — the same shade as the locked padlock; while help mode is on it
         // takes the unlocked-padlock shade (Theme.Md); hover always brightens to Theme.Hi.
-        Color ink = _hover ? Theme.Hi : (_active ? Theme.Md : Theme.Lo);
-
-        if (_hover)
-        {
-            using var hoverPath = CardPanel.RoundedRect(new Rectangle(1, 1, Width - 2, Height - 2), 6f);
-            g.FillPath(Gfx.Brush(Theme.Hover), hoverPath);
-        }
+        Color ink = Hovered ? Theme.Hi : (_active ? Theme.Md : Theme.Lo);
 
         float s = Math.Min(Width, Height) / 16f;
         var pen = Gfx.RoundPen(ink, 1.4f * s);
