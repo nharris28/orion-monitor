@@ -1,3 +1,13 @@
+## Orion Monitor 1.8.1
+
+**Fixes & polish**
+- GPU card: the eGPU button has a smoother, fully rounded shape and cleaner text.
+- The "eGPU" label is now properly centered in its button at every window size.
+- The button is easier to spot, with a soft raised background. It still turns amber when it's on.
+
+**Download & Install**
+Unzip OrionMonitorSetup-1.8.1.zip and run the installer. No admin rights are needed to install; the app requests elevation at launch to read hardware sensors. The installer checks for the PawnIO sensor driver and offers to install it if missing (that step needs administrator permission).
+
 ## Orion Monitor 1.8.0
 
 **New**

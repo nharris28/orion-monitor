@@ -56,7 +56,7 @@ dotnet publish HwMonitor.csproj -c Release -r win-x64 --self-contained true -o p
 An Inno Setup script (`OrionMonitor.iss`) produces the installer:
 
 ```powershell
-iscc /DMyAppSource=publish /DMyAppVersion=1.8.0 OrionMonitor.iss
+iscc /DMyAppSource=publish /DMyAppVersion=1.8.1 OrionMonitor.iss
 ```
 
 See `RELEASING.md` for the full release checklist. GitHub Actions builds every push as an early-warning compile check (`.github/workflows/build.yml`).
