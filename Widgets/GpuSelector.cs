@@ -59,7 +59,7 @@ internal sealed class GpuSelector : CardPanel, IDeviceCard
         // PSU" and "external PSU (eGPU dock)". Externally-marked GPUs get their own
         // band on the Power card, floating above the gap — a separate power domain.
         // The setting is keyed by the GPU's real name and persists across restarts.
-        _extBtn = new SegButton("eGPU", ToggleExternal) { Surface = Theme.Card, Visible = false };
+        _extBtn = new SegButton("eGPU", ToggleExternal) { Surface = Theme.Card, Pill = true, Visible = false };
         Controls.Add(_extBtn);
         HelpTips.Register(_extBtn, "Excludes this GPU's wattage from the power card's system total");
 

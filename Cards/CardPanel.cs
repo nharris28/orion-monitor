@@ -82,7 +82,7 @@ internal class CardPanel : Panel
         g.DrawPath(Gfx.Pen(border, 1f), path);
     }
 
-    internal static GraphicsPath RoundedRect(Rectangle bounds, float radius)
+    internal static GraphicsPath RoundedRect(RectangleF bounds, float radius)
     {
         float d = radius * 2;
         var path = new GraphicsPath();

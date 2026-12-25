@@ -45,6 +45,13 @@ internal sealed class SegButton : PressableControl
     /// </summary>
     public bool Danger { get; set; }
 
+    /// <summary>
+    /// Capsule styling for a small button sitting on a card's title row: fully round ends, a
+    /// soft raised fill, and a label centred by its visible ink. The radius follows the height, which
+    /// keeps the ends smooth even when the button is only a few pixels taller than its text.
+    /// </summary>
+    public bool Pill { get; init; }
+
     public SegButton(string text, Action onClick) : base(text, new Size(UiLayout.BtnW, UiLayout.BtnH), onClick)
     {
         _text = text;
@@ -78,9 +85,10 @@ internal sealed class SegButton : PressableControl
 
         g.SmoothingMode = SmoothingMode.AntiAlias;
         // Selected = accent-tinted fill + accent outline + Hi text (Fluent-style choice).
-        Color fill = _selected ? Theme.AccentTint : (Hovered ? (Danger ? Theme.DangerTint : Theme.Hover) : Surface);
-        Color pen  = _selected || KeyboardFocused ? Theme.Accent : (Danger ? Theme.Danger : Theme.Line);
-        using (var path = ChipPath(8f))
+        Color fill = _selected ? Theme.AccentTint : (Hovered ? (Danger ? Theme.DangerTint : Theme.Hover) : (Pill ? Theme.Surface : Surface));
+        Color pen  = _selected || KeyboardFocused ? Theme.Accent : (Danger ? Theme.Danger : (Pill ? Theme.TrackOff : Theme.Line));
+        if (Pill) PaintCapsule(g, fill, pen);
+        else using (var path = ChipPath(8f))
         {
             g.FillPath(Gfx.Brush(fill), path);
             g.DrawPath(Gfx.Pen(pen, KeyboardFocused ? 2f : 1f), path);
@@ -94,7 +102,38 @@ internal sealed class SegButton : PressableControl
         // and shrink, so a fixed font would clip the text. FitFont shrinks it just enough
         // to always fit (fonts are cached, so no per-paint allocation).
         var font = OptionsFonts.FitFont(_text, pt, Width - 10, bold: _selected);
+        if (Pill) { PaintCentredInk(g, font, fg); return; }
         TextRenderer.DrawText(g, _text, font, new Rectangle(0, 0, Width, Height), fg,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+    }
+
+    /// <summary>Two nested filled capsules rather than a fill plus a hairline stroke: every edge
+    /// is blended once, so the curves stay even instead of looking stepped.</summary>
+    private void PaintCapsule(Graphics g, Color fill, Color border)
+    {
+        g.PixelOffsetMode = PixelOffsetMode.Half; // straight edges land on whole pixels
+        var r = new RectangleF(0, 0, Width, Height);
+        using (var outer = CardPanel.RoundedRect(r, r.Height / 2f))
+            g.FillPath(Gfx.Brush(border), outer);
+        float edge = Math.Max(KeyboardFocused ? 2f : 1f, MathF.Round(Height / 24f));
+        r.Inflate(-edge, -edge);
+        using var inner = CardPanel.RoundedRect(r, r.Height / 2f);
+        g.FillPath(Gfx.Brush(fill), inner);
+    }
+
+    /// <summary>Draws the label as a smooth outline centred on the glyphs themselves. Centring
+    /// the font's line box instead leaves the text high or low, because the box includes
+    /// accent and descender space that this label doesn't use.</summary>
+    private void PaintCentredInk(Graphics g, Font font, Color color)
+    {
+        using var ink = new GraphicsPath();
+        ink.AddString(_text, font.FontFamily, (int)font.Style, font.SizeInPoints * g.DpiY / 72f,
+            PointF.Empty, StringFormat.GenericTypographic);
+        ink.Flatten(null, 0.05f); // so the bounds are the real ink, not curve control points
+        var b = ink.GetBounds();
+        using var centre = new Matrix();
+        centre.Translate((Width - b.Width) / 2f - b.X, (Height - b.Height) / 2f - b.Y);
+        ink.Transform(centre);
+        g.FillPath(Gfx.Brush(color), ink);
     }
 }
